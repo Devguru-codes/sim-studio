@@ -45,6 +45,18 @@ On the night before day 1, a sick stray dog starts a chain of bites: a trucker, 
 daughter, and a bartender. That makes **four bitten people**. They are in different parts of town, and
 each hides the bite for their own reason. Nobody in Greywater knows anything yet.
 
+**The first 48 hours (days 1 and 2) are disbelief.** People think it's rabies, drugs or a psychotic break. Nobody
+can grasp that the dead are dead, so in that time:
+- nobody fights to kill, and nobody shoots;
+- nobody executes a bitten friend, and no medic amputates;
+- people try to help, hold down and restrain the "sick", and get bitten doing it.
+- seeing someone die and get up looks like a fit, so nobody learns what a bite means yet;
+- anyone who doesn't understand is less afraid (fear from a nearby threat rises at 40% of the rate),
+  and a "sick" person inside the building doesn't make them run.
+
+This is why the hospital falls on the first night. After 48 hours, people can learn the truth (see
+"What people know"). Change the length with the `disbelief_hours` knob.
+
 ## Bites and turning
 
 - **Everyone who dies gets up**, unless the brain is destroyed (Romero rule). This includes people
@@ -85,6 +97,7 @@ each hides the bite for their own reason. Nobody in Greywater knows anything yet
   | Anyone else | Send them out. |
 
 - Watching someone turn within 12 m teaches everyone nearby **what a bite means**.
+- Amputation and shooting a bitten person only happen after the first 48 hours of disbelief.
 
 ## The dead
 
@@ -170,8 +183,12 @@ with a little randomness, because people aren't perfectly rational.
   | 1 | Heard a rumour, a sound, a phone call, or the broadcast. |
   | 2 | Has seen the dead. |
 
-- **Understands:** about 90 s of watching one, or the broadcast (50% of listeners). Only people who
-  understand fight to kill.
+- **Understands** (that the dead are dead and only a ruined brain stops them):
+  - impossible during the first 48 hours (disbelief). The day-2 broadcast only teaches "avoid the injured";
+  - after that, by watching one for 5 minutes, witnessing a bite up close, or hearing the broadcast
+    (50% of listeners);
+  - refugees from the county arrive already understanding, once disbelief is over.
+  - Only people who understand fight to kill.
 - **Knows bites:** learned by watching someone turn, being told, or hearing the broadcast.
 - **News spreads:**
   - Every 5 minutes, an aware, awake household phones its members (50% chance each).
@@ -196,9 +213,11 @@ with a little randomness, because people aren't perfectly rational.
   - Skilled people avoid shooting at very close range, because they've learned guns bring more of the dead.
 - **Melee:** fighters and helpers can put down a zombie that grabs someone. The chance grows with
   skill, a weapon (+15%) and each helper (+12%).
-- **Dogs:** a dog that meets a zombie kills it 25% of the time. Otherwise the dog dies.
+- **Dogs** can't destroy a brain. A dog that meets a zombie holds it off for 20–60 s 25% of the time.
+  Otherwise the dog dies.
 - **Cars:**
-  - Cars kill the dead they hit.
+  - Cars knock down the dead they hit, and the dead get up again. Only a hard hit (over 36 km/h)
+    crushes the skull, 15% of the time, and not during the first 48 hours.
   - In a panic, cars can hit the living, who die and then get up.
   - Stopped cars get swarmed (see Breaking in).
 
@@ -264,3 +283,4 @@ with a little randomness, because people aren't perfectly rational.
 - A killed run (crash, closed window, `TaskStop`) can be resumed the same way. It loses at most the
   last sim hour, which gets re-simulated.
 - A finished run saves its end state, so raising `--days` with `--resume` extends it.
+- `--live` writes `live.json` (everyone's position and state) every sim minute for `live3d.html` and `map.html`. It doesn't change the run.

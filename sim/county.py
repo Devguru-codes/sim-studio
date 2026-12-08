@@ -119,7 +119,7 @@ class CountyMixin:
                 grp = free[g:g + 4]
                 if len(grp) >= 2 and r.random() < SC["refugee_car_share"]:
                     self.refugee_car(grp, np.asarray(entry, np.float32))
-            w.aware[free] = 2; w.understands[free] = True
+            w.aware[free] = 2; w.understands[free] = self.believing()
             w.action[free] = 2; w.target[free] = w.home[free]                 # shelter at the refugee centre
             w.fear[free] = 0.6
         w.reserve[free] = False

@@ -1,0 +1,284 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Sim run - live</title>
+<!-- Live view of a simulation run. Serve sim-studio/ and open /dashboard.html?run=runs/ep2
+     (python -m http.server 8765 --bind 127.0.0.1). Re-reads the run's files every 30 s. -->
+<style>
+.viz-root {
+  color-scheme: light;
+  --surface-0: #f6f6f4; --surface-1: #ffffff; --border: #e3e3e0;
+  --text-primary: #191919; --text-secondary: #666666; --grid: #ececec; --axis: #bdbdbd;
+  --series-1: #257de0; --series-2: #f47230; --series-3: #00b894; --series-4: #f2a600;
+  --warn-bg: #fff4d6; --warn-text: #6b4a00;
+}
+@media (prefers-color-scheme: dark) {
+  :root:where(:not([data-theme="light"])) .viz-root {
+    color-scheme: dark;
+    --surface-0: #111111; --surface-1: #191919; --border: #2c2c2c;
+    --text-primary: #efefef; --text-secondary: #9c9c9c; --grid: #262626; --axis: #4a4a4a;
+    --series-1: #338ced; --series-2: #e76624; --series-3: #00a888; --series-4: #d28e05;
+    --warn-bg: #3a2f10; --warn-text: #f3d68a;
+  }
+}
+* { box-sizing: border-box; }
+body { margin: 0; font: 14px/1.4 system-ui, -apple-system, "Segoe UI", sans-serif; }
+.viz-root { background: var(--surface-0); color: var(--text-primary); min-height: 100vh; padding: 20px 24px 40px; }
+h1 { font-size: 20px; margin: 0; }
+h2 { font-size: 14px; margin: 0 0 8px; font-weight: 600; }
+.sub { color: var(--text-secondary); font-size: 13px; }
+header { display: flex; justify-content: space-between; align-items: baseline; flex-wrap: wrap; gap: 8px; margin-bottom: 14px; }
+.card { background: var(--surface-1); border: 1px solid var(--border); border-radius: 10px; padding: 14px 16px; }
+.tiles { display: grid; grid-template-columns: repeat(auto-fit, minmax(140px, 1fr)); gap: 10px; margin-bottom: 12px; }
+.tile .label { color: var(--text-secondary); font-size: 12px; display: flex; align-items: center; gap: 6px; }
+.tile .value { font-size: 26px; font-weight: 600; font-variant-numeric: tabular-nums; margin-top: 2px; }
+.tile .delta { color: var(--text-secondary); font-size: 12px; font-variant-numeric: tabular-nums; }
+.swatch { width: 10px; height: 10px; border-radius: 3px; display: inline-block; flex: none; }
+.progress { margin-bottom: 12px; }
+.bar { height: 8px; background: var(--grid); border-radius: 4px; overflow: hidden; margin: 8px 0 6px; }
+.bar > div { height: 100%; background: var(--series-1); border-radius: 4px; }
+.grid2 { display: grid; grid-template-columns: 2fr 1fr; gap: 12px; margin-bottom: 12px; }
+.grid3 { display: grid; grid-template-columns: 1fr 1fr 1fr; gap: 12px; margin-bottom: 12px; }
+@media (max-width: 900px) { .grid2, .grid3 { grid-template-columns: 1fr; } }
+.legend { display: flex; gap: 14px; flex-wrap: wrap; font-size: 12px; color: var(--text-secondary); margin-bottom: 6px; }
+.legend span { display: inline-flex; align-items: center; gap: 6px; }
+.chart { position: relative; }
+.chart svg { display: block; width: 100%; height: auto; overflow: visible; }
+.chart text { fill: var(--text-secondary); font-size: 11px; font-variant-numeric: tabular-nums; }
+.tip { position: absolute; pointer-events: none; background: var(--surface-1); border: 1px solid var(--border); border-radius: 8px;
+       padding: 8px 10px; font-size: 12px; box-shadow: 0 4px 14px rgba(0,0,0,.12); display: none; white-space: nowrap; z-index: 2; }
+.tip .row { display: flex; align-items: center; gap: 6px; font-variant-numeric: tabular-nums; }
+.tip .row b { margin-left: auto; padding-left: 12px; font-weight: 600; }
+.events { list-style: none; margin: 0; padding: 0; max-height: 360px; overflow: auto; }
+.events li { padding: 6px 0; border-bottom: 1px solid var(--border); font-size: 13px; }
+.events li:last-child { border-bottom: 0; }
+.events .t { color: var(--text-secondary); font-variant-numeric: tabular-nums; margin-right: 6px; }
+.notice { background: var(--warn-bg); color: var(--warn-text); border-radius: 8px; padding: 8px 12px; margin-bottom: 12px; display: none; }
+details { margin-top: 8px; }
+.seg { display: inline-flex; border: 1px solid var(--border); border-radius: 8px; overflow: hidden; }
+.seg button { background: transparent; color: var(--text-secondary); border: 0; padding: 6px 14px; font: inherit; cursor: pointer; }
+.seg button + button { border-left: 1px solid var(--border); }
+.seg button[aria-pressed="true"] { background: var(--series-1); color: #fff; }
+.seg button:focus-visible { outline: 2px solid var(--series-1); outline-offset: -2px; }
+.viewhead { display: flex; justify-content: space-between; align-items: center; gap: 8px; flex-wrap: wrap; margin-bottom: 8px; }
+#liveFrame { width: 100%; height: 620px; border: 0; border-radius: 8px; display: block; background: #121212; }
+table { border-collapse: collapse; width: 100%; font-size: 12px; font-variant-numeric: tabular-nums; }
+th, td { text-align: right; padding: 4px 8px; border-bottom: 1px solid var(--border); }
+th:first-child, td:first-child { text-align: left; }
+th { color: var(--text-secondary); font-weight: 500; }
+</style>
+</head>
+<body>
+<div class="viz-root">
+  <header>
+    <div>
+      <h1 id="title">Simulation run</h1>
+      <div class="sub" id="clock">Loading...</div>
+    </div>
+    <div class="sub" id="updated"></div>
+  </header>
+  <div class="notice" id="notice" role="status"></div>
+
+  <div class="card progress">
+    <div style="display:flex;justify-content:space-between;gap:8px;flex-wrap:wrap">
+      <h2 style="margin:0">Progress</h2><span class="sub" id="eta"></span>
+    </div>
+    <div class="bar" role="progressbar" aria-valuemin="0" aria-valuemax="100" id="pbar"><div id="pfill" style="width:0"></div></div>
+    <div class="sub" id="ptext"></div>
+  </div>
+
+  <div class="tiles" id="tiles"></div>
+
+  <div class="card" style="margin-bottom:12px">
+    <div class="viewhead">
+      <h2 style="margin:0">Live view</h2>
+      <div style="display:flex;gap:10px;align-items:center">
+        <div class="seg" role="group" aria-label="Live view">
+          <button type="button" data-view="live3d" aria-pressed="true">3D</button>
+          <button type="button" data-view="map" aria-pressed="false">2D map</button>
+          <button type="button" data-view="" aria-pressed="false">Hide</button>
+        </div>
+        <a class="sub" id="fullLink" href="#" target="_blank" rel="noopener">Open full screen</a>
+      </div>
+    </div>
+    <iframe id="liveFrame" title="Live view of the town"></iframe>
+  </div>
+
+  <div class="grid2">
+    <div class="card">
+      <h2>Greywater over time</h2>
+      <div class="legend" id="legend"></div>
+      <div class="chart" id="popChart"></div>
+      <details><summary class="sub">Table: one row per sim day</summary><div id="popTable"></div></details>
+    </div>
+    <div class="card">
+      <h2>Latest story events</h2>
+      <ul class="events" id="events"></ul>
+    </div>
+  </div>
+
+  <div class="grid3">
+    <div class="card"><h2>Simulation RAM (MB)</h2><div class="chart" id="ramChart"></div></div>
+    <div class="card"><h2>Run folder on disk (MB)</h2><div class="chart" id="diskChart"></div></div>
+    <div class="card"><h2>Laptop free RAM (GB)</h2><div class="chart" id="freeChart"></div></div>
+  </div>
+</div>
+
+<script>
+const RUN = new URLSearchParams(location.search).get("run") || "runs/ep3";
+const DAYS = +(new URLSearchParams(location.search).get("days") || 100);
+const TPD = 43200;                                   // ticks per sim day (2 s ticks)
+const SERIES = [
+  { key: "human", name: "Alive", color: "--series-1" },
+  { key: "infected", name: "Bitten", color: "--series-2" },
+  { key: "zombie", name: "Zombies", color: "--series-3" },
+  { key: "dead", name: "Put down", color: "--series-4" },
+];
+const css = v => getComputedStyle(document.querySelector(".viz-root")).getPropertyValue(v).trim();
+const fmt = n => Math.round(n).toLocaleString("en-US");
+const simTime = tick => { const d = Math.floor(tick / TPD) + 1, s = (tick % TPD) * 2;
+  return `Day ${d} ${String(Math.floor(s / 3600)).padStart(2, "0")}:${String(Math.floor(s / 60) % 60).padStart(2, "0")}`; };
+
+async function get(path) {
+  const r = await fetch(`${path}?_=${Date.now()}`, { cache: "no-store" });
+  if (!r.ok) throw new Error(`${path}: ${r.status}`);
+  return r.text();
+}
+function parseCsv(text) {
+  const lines = text.replace(/^﻿/, "").trim().split(/\r?\n/);
+  const head = lines.shift().split(",");
+  return lines.filter(l => /^[\d]/.test(l)).map(l => { const v = l.split(","), o = {};
+    head.forEach((h, i) => o[h] = isNaN(+v[i]) ? v[i] : +v[i]); return o; });
+}
+
+// ---- line chart: one y-axis, thin lines, crosshair + tooltip
+function lineChart(el, rows, x, series, { h = 220, xFmt, yFmt = fmt, xTicks } = {}) {
+  const W = el.clientWidth || 600, H = h, m = { l: 48, r: 12, t: 8, b: 24 };
+  if (!rows.length) { el.innerHTML = `<div class="sub">No data yet.</div>`; return; }
+  const xs = rows.map(x), x0 = Math.min(...xs), x1 = Math.max(...xs, x0 + 1e-9);
+  const ymax = Math.max(1, ...rows.flatMap(r => series.map(s => r[s.key])));
+  const nice = (v => { const p = 10 ** Math.floor(Math.log10(v)); return Math.ceil(v / p / (v / p > 5 ? 2 : 1)) * p * (v / p > 5 ? 2 : 1); })(ymax);
+  const X = v => m.l + (v - x0) / (x1 - x0) * (W - m.l - m.r), Y = v => H - m.b - v / nice * (H - m.t - m.b);
+  let svg = `<svg viewBox="0 0 ${W} ${H}" role="img" aria-label="${series.map(s => s.name).join(", ")} over time">`;
+  for (let i = 0; i <= 4; i++) { const v = nice * i / 4;
+    svg += `<line x1="${m.l}" x2="${W - m.r}" y1="${Y(v)}" y2="${Y(v)}" stroke="${css("--grid")}"/>`
+         + `<text x="${m.l - 6}" y="${Y(v) + 4}" text-anchor="end">${yFmt(v)}</text>`; }
+  (xTicks ? xTicks(x0, x1) : [x0, x1]).forEach(v =>
+    svg += `<text x="${X(v)}" y="${H - 6}" text-anchor="middle">${xFmt ? xFmt(v) : v}</text>`);
+  svg += `<line x1="${m.l}" x2="${W - m.r}" y1="${H - m.b}" y2="${H - m.b}" stroke="${css("--axis")}"/>`;
+  series.forEach(s => { const d = rows.map((r, i) => `${i ? "L" : "M"}${X(xs[i]).toFixed(1)},${Y(r[s.key]).toFixed(1)}`).join("");
+    svg += `<path d="${d}" fill="none" stroke="${css(s.color)}" stroke-width="2" stroke-linejoin="round" stroke-linecap="round"/>`; });
+  svg += `<line class="xh" y1="${m.t}" y2="${H - m.b}" stroke="${css("--axis")}" visibility="hidden"/>`;
+  series.forEach(s => svg += `<circle class="dot" r="4" fill="${css(s.color)}" stroke="${css("--surface-1")}" stroke-width="2" visibility="hidden"/>`);
+  svg += `<rect x="${m.l}" y="0" width="${W - m.l - m.r}" height="${H}" fill="transparent"/></svg><div class="tip"></div>`;
+  el.innerHTML = svg;
+  const S = el.querySelector("svg"), tip = el.querySelector(".tip"), xh = el.querySelector(".xh"), dots = el.querySelectorAll(".dot");
+  const hide = () => { tip.style.display = "none"; xh.setAttribute("visibility", "hidden"); dots.forEach(d => d.setAttribute("visibility", "hidden")); };
+  S.addEventListener("mouseleave", hide);
+  S.addEventListener("mousemove", e => {
+    const b = S.getBoundingClientRect(), px = (e.clientX - b.left) * W / b.width;
+    const xv = x0 + (px - m.l) / (W - m.l - m.r) * (x1 - x0);
+    let i = 0, best = Infinity; xs.forEach((v, k) => { if (Math.abs(v - xv) < best) { best = Math.abs(v - xv); i = k; } });
+    const r = rows[i], cx = X(xs[i]);
+    xh.setAttribute("x1", cx); xh.setAttribute("x2", cx); xh.setAttribute("visibility", "visible");
+    series.forEach((s, k) => { dots[k].setAttribute("cx", cx); dots[k].setAttribute("cy", Y(r[s.key])); dots[k].setAttribute("visibility", "visible"); });
+    tip.innerHTML = `<div class="sub" style="margin-bottom:4px">${xFmt ? xFmt(xs[i], true) : xs[i]}</div>` +
+      series.map(s => `<div class="row"><span class="swatch" style="background:${css(s.color)}"></span>${s.name}<b>${yFmt(r[s.key], true)}</b></div>`).join("");
+    tip.style.display = "block";
+    const left = cx * b.width / W + 12;
+    tip.style.left = Math.min(left, b.width - tip.offsetWidth - 4) + "px";
+    tip.style.top = "8px";
+  });
+}
+const dayTicks = (a, b) => { const span = b - a, step = span > 40 ? 10 : span > 15 ? 5 : span > 4 ? 1 : 0.25, out = [];
+  for (let v = Math.ceil(a / step) * step; v <= b + 1e-9; v += step) out.push(v); return out; };
+const dayFmt = (v, long) => long ? simTime(Math.round(v * TPD)) : (Number.isInteger(v) ? `day ${v + 1}` : simTime(Math.round(v * TPD)).slice(4));
+
+let stats = [], res = [];
+async function refresh() {
+  const notice = document.getElementById("notice");
+  try {
+    stats = parseCsv(await get(`${RUN}/stats.csv`));
+  } catch (e) { notice.style.display = "block"; notice.textContent = `Can't read ${RUN}/stats.csv. Is the page served from the sim-studio folder?`; return; }
+  try { res = parseCsv((await get(`${RUN}/resources.csv`)).replace(/^﻿/, "")); } catch { res = []; }
+  let events = [];
+  try { events = (await get(`${RUN}/events.jsonl`)).trim().split("\n").slice(-400).map(l => { try { return JSON.parse(l); } catch { return null; } }).filter(Boolean); } catch {}
+
+  document.getElementById("title").textContent = `Greywater outbreak - ${RUN.split("/").pop()}`;
+  const last = stats[stats.length - 1];
+  if (!last) return;
+  document.getElementById("clock").textContent = `Sim time: ${simTime(last.tick)}`;
+  document.getElementById("updated").textContent = `Page refreshed ${new Date().toLocaleTimeString()} - every 30 s`;
+
+  // progress + ETA from the resource log (sim hours per real hour)
+  const doneDays = last.tick / TPD, pct = Math.min(100, doneDays / DAYS * 100);
+  document.getElementById("pfill").style.width = pct + "%";
+  document.getElementById("pbar").setAttribute("aria-valuenow", pct.toFixed(1));
+  document.getElementById("ptext").textContent = `${doneDays.toFixed(2)} of ${DAYS} days simulated (${pct.toFixed(1)}%)`;
+  const toDate = s => { const [md, hm] = s.split(" "), [mo, d] = md.split("-"), [hh, mi] = hm.split(":"); return new Date(new Date().getFullYear(), mo - 1, d, hh, mi); };
+  const simH = r => (r.sim_day - 1) * 24 + r.sim_hour;
+  let eta = "Speed: measuring...";
+  if (res.length >= 2) {
+    const a = res[Math.max(0, res.length - 13)], b = res[res.length - 1];     // last hour of readings
+    const realH = (toDate(b.time) - toDate(a.time)) / 3.6e6, rate = (simH(b) - simH(a)) / realH;
+    if (rate > 0) { const left = (DAYS * 24 - simH(b)) / rate, fin = new Date(toDate(b.time).getTime() + left * 3.6e6);
+      eta = `${rate.toFixed(1)} sim hours per real hour - about ${left >= 24 ? (left / 24).toFixed(1) + " days" : left.toFixed(1) + " h"} left (${fin.toLocaleString([], { weekday: "short", hour: "2-digit", minute: "2-digit" })})`; }
+    const age = (Date.now() - toDate(b.time)) / 60000;
+    notice.style.display = age > 12 ? "block" : "none";
+    notice.textContent = age > 12 ? `No new resource reading for ${Math.round(age)} min: the simulation (or its tracker) may have stopped.` : "";
+  }
+  document.getElementById("eta").textContent = eta;
+
+  // tiles
+  const dayAgo = stats[Math.max(0, stats.length - 1 - 1440)];
+  const tile = (label, v, prev, color) => `<div class="card tile"><div class="label">${color ? `<span class="swatch" style="background:${css(color)}"></span>` : ""}${label}</div>
+    <div class="value">${fmt(v)}</div><div class="delta">${prev === undefined ? "&nbsp;" : `${v - prev >= 0 ? "+" : ""}${fmt(v - prev)} in the last sim day`}</div></div>`;
+  document.getElementById("tiles").innerHTML =
+    SERIES.map(s => tile(s.name, last[s.key], dayAgo[s.key], s.color)).join("") +
+    tile("Heard the news", last.aware, dayAgo.aware) + tile("Barricaded doors", last.barricaded, dayAgo.barricaded) +
+    tile("County alive", last.county_alive, dayAgo.county_alive) + tile("County zombies", last.county_zombie, dayAgo.county_zombie);
+
+  // population chart (one point per sim hour)
+  document.getElementById("legend").innerHTML = SERIES.map(s => `<span><span class="swatch" style="background:${css(s.color)}"></span>${s.name}</span>`).join("");
+  const hourly = stats.filter((r, i) => i % 60 === 0 || i === stats.length - 1).map(r => ({ ...r, x: r.tick / TPD }));
+  lineChart(document.getElementById("popChart"), hourly, r => r.x, SERIES, { h: 260, xFmt: dayFmt, xTicks: dayTicks });
+  const daily = stats.filter((r, i) => r.tick % TPD === TPD - 30 || i === stats.length - 1);
+  document.getElementById("popTable").innerHTML = `<table><tr><th>End of</th>${SERIES.map(s => `<th>${s.name}</th>`).join("")}<th>Barricaded</th></tr>` +
+    daily.map(r => `<tr><td>${simTime(r.tick)}</td>${SERIES.map(s => `<td>${fmt(r[s.key])}</td>`).join("")}<td>${fmt(r.barricaded)}</td></tr>`).join("") + "</table>";
+
+  // events (skip routine decision logs)
+  const skip = new Set(["decision", "day_end"]);
+  document.getElementById("events").innerHTML = events.filter(e => !skip.has(e.kind)).slice(-25).reverse().map(e => {
+    const what = e.kind.replace(/_/g, " "), who = e.who && !e.who.startsWith("#") ? `<b>${e.who}</b> ` : "";
+    const extra = e.note || e.inside || e.building || e.action || "";
+    return `<li><span class="t">Day ${e.day} ${e.time}</span>${who}${what}${extra ? ` - <span class="sub">${extra}</span>` : ""}</li>`;
+  }).join("") || `<li class="sub">No events yet.</li>`;
+
+  // resources
+  const rr = res.map(r => ({ ...r, x: (r.sim_day - 1) + r.sim_hour / 24 }));
+  const one = (el, key, name, f) => lineChart(document.getElementById(el), rr, r => r.x, [{ key, name, color: "--series-1" }],
+    { h: 150, xFmt: dayFmt, xTicks: dayTicks, yFmt: f });
+  one("ramChart", "engine_ram_mb", "RAM", v => fmt(v));
+  one("diskChart", "run_folder_mb", "Disk", v => fmt(v));
+  one("freeChart", "free_ram_gb", "Free RAM", v => v.toFixed(1));
+}
+// Live view: only the chosen page runs (the 3D one is the heavier of the two). The choice is remembered.
+function showView(v) {
+  const frame = document.getElementById("liveFrame"), link = document.getElementById("fullLink");
+  document.querySelectorAll(".seg button").forEach(b => b.setAttribute("aria-pressed", String(b.dataset.view === v)));
+  frame.style.display = v ? "block" : "none"; link.style.display = v ? "" : "none";
+  const url = v ? `${v}.html?run=${RUN}` : "about:blank";
+  if (!frame.src.endsWith(url)) frame.src = url;
+  link.href = url; localStorage.setItem("liveView", v);
+}
+document.querySelectorAll(".seg button").forEach(b => b.addEventListener("click", () => showView(b.dataset.view)));
+showView(localStorage.getItem("liveView") ?? "live3d");
+
+refresh();
+setInterval(refresh, 30000);
+addEventListener("resize", () => clearTimeout(window._rz) || (window._rz = setTimeout(refresh, 200)));
+</script>
+</body>
+</html>

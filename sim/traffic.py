@@ -273,10 +273,11 @@ class TrafficMixin:
                     w.v_speed[v] = 0.0
                 elif ahead and w.v_speed[v] > 4:
                     for z in ahead:
-                        if r.random() < 0.5:
+                        if w.v_speed[v] > 10 and self.believing() and r.random() < 0.15:            # only a hard hit crushes the skull
                             w.state[z] = DEAD; w.died_tick[z] = t
-                        else:
+                        else:                                                  # knocked down: it gets up again
                             w.pos[z] += np.array([-hd[j][1], hd[j][0]], np.float32) * r.choice([-1.5, 1.5])
+                            w.busy_until[z] = t + int(r.uniform(5, 20) / DT)
                         w.v_damage[v] += 0.6
                     w.v_speed[v] *= 0.5
                     self.emit("crash", *w.v_pos[v], bld=-1, log=False)

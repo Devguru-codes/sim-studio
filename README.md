@@ -37,6 +37,9 @@ python sim/engine.py --days 100 --out runs/ep1                 # [--seed 7] [--s
 python sim/engine.py --save --out runs/ep1                      # from another terminal: the run saves and stops within a sim minute
 python sim/engine.py --resume --days 100 --out runs/ep1         # continues from the last save; a raised --days extends a finished run
 #    If the run was killed instead (closed window, crash, reboot), --resume still works: it loses at most one sim hour.
+#    Watch it live: add --live to the run (or --resume --live), serve this folder, then open
+#    http://localhost:8765/live3d.html?run=runs/ep1 (3D, floor by floor), map.html (top-down) or dashboard.html (charts)
+python -m http.server 8765 --bind 127.0.0.1
 
 # 2. (optional) Pick the 8 people with the best stories, then re-run the same seed so they get full decision logs
 python sim/cast.py --run runs/ep1                               # -> runs/ep1/cast.json   [--n 8]

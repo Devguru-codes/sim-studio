@@ -64,6 +64,7 @@ SCENARIO = {
     "fatigue_hours": 16.0, "sleep_recovery_hours": 6.0,  # awake this long -> exhausted; this much sleep -> rested
     "injury_per_escape": 0.25, "injury_heal_per_hour": 0.02, "injury_heal_medic_per_hour": 0.06,
     "trust_start": 5.0, "trust_family_bonus": 2.0, "trust_per_hour_together": 0.15, "trust_saved_by_leader": 1.5,
+    "disbelief_hours": 48, "understand_seen_s": 300,   # nobody grasps what the dead are before this; then 5 min of watching one
     "trust_leave_below": 2.5, "discovery_per_hour": 0.15, "restraint_break_per_tick": 0.004,                 # shop windows: hits to break (per body per 2 s tick)
 }
 
@@ -282,6 +283,11 @@ class Sim(sound.SoundMixin, county.CountyMixin, traffic.TrafficMixin):
         rec.update(kw)
         self.events.write(json.dumps(rec) + "\n")
 
+    def believing(self):
+        """Past the first hours of disbelief (it's rabies, drugs, a psychotic break): people can now grasp that the
+        dead are dead and only a ruined brain stops them. Before this nobody fights to kill or shoots a bitten friend."""
+        return self.t >= SC["disbelief_hours"] * 3600 / DT
+
     def once(self, key, kind, **kw):
         if key not in self.flags:
             self.flags.add(key)
@@ -425,7 +431,7 @@ class Sim(sound.SoundMixin, county.CountyMixin, traffic.TrafficMixin):
             w.morale[same] = np.maximum(0, w.morale[same] - 0.15)
             # Watching a bitten person die and get up is how anyone learns what a bite means.
             near = hi[(np.linalg.norm(w.pos[hi] - w.pos[i], axis=1) < 12) & (w.floor[hi] == w.floor[i])]
-            new = near[~w.knows_bites[near]]
+            new = near[~w.knows_bites[near]] if self.believing() else near[:0]     # in disbelief it looks like a fit, not death
             if len(new):
                 w.knows_bites[new] = True
                 self.once("learned_bites", "learned_bites", who=int(new[0]), witnesses=int(len(new)),
@@ -460,7 +466,8 @@ class Sim(sound.SoundMixin, county.CountyMixin, traffic.TrafficMixin):
                 self.log("saw_the_dead", i, distance_m=round(float(zd[np.searchsorted(hi, i)]), 1))
         w.aware[hi[vis]] = 2
         w.seen_ticks[hi[vis]] += 1
-        w.understands[hi[w.seen_ticks[hi] > 45]] = True          # ~90 s of watching one is enough
+        if self.believing():
+            w.understands[hi[w.seen_ticks[hi] > SC["understand_seen_s"] / DT]] = True
 
         # 3) Noise: hearing spreads awareness; the dead pick a goal.
         self.ambient_sounds(hour, int(day_f) + 1, hi)
@@ -511,7 +518,8 @@ class Sim(sound.SoundMixin, county.CountyMixin, traffic.TrafficMixin):
             home_now = hi[(hb >= 0)]
             heard_it = home_now[r.random(len(home_now)) < 0.75]
             w.aware[heard_it] = np.maximum(w.aware[heard_it], 1)
-            w.understands[heard_it[r.random(len(heard_it)) < 0.5]] = True
+            if self.believing():                                    # "avoid the injured" isn't "aim for the head"
+                w.understands[heard_it[r.random(len(heard_it)) < 0.5]] = True
             w.knows_bites[heard_it] = True                          # "avoid anyone who has been bitten"
             self.log("emergency_broadcast", note="Stay indoors. Lock your doors. Avoid the injured.")
 
@@ -520,7 +528,8 @@ class Sim(sound.SoundMixin, county.CountyMixin, traffic.TrafficMixin):
             threat = np.where(vis, np.clip(1 - zd / sight_h, 0, 1), 0)
             nearby_h = ht.query_ball_point(w.pos[hi], 6.0, return_length=True) - 1 if ht is not None else 0
             safe = (hb >= 0) & ~w.breached[np.maximum(hb, 0)]
-            w.fear[hi] += threat * 0.25 + (w.aware[hi] > 0) * 0.002 - 0.01 - safe * 0.01 - np.minimum(nearby_h, 6) * 0.003
+            calm = np.where(w.understands[hi], 0.25, 0.1)          # a violent sick man scares less than the dead
+            w.fear[hi] += threat * calm + (w.aware[hi] > 0) * 0.002 - 0.01 - safe * 0.01 - np.minimum(nearby_h, 6) * 0.003
             w.fear[hi] = np.clip(w.fear[hi], 0, 1)
 
         # 6) Decisions (staggered: each person every 5 ticks).
@@ -611,8 +620,8 @@ class Sim(sound.SoundMixin, county.CountyMixin, traffic.TrafficMixin):
                 if d[j] < 1.0:
                     z = zi[k[j]]
                     if r.random() < 0.25:
-                        w.state[z] = DEAD
-                        self.log("dog_fought", o if (o := w.an_owner[a]) >= 0 else None, result="killed one")
+                        w.busy_until[z] = self.t + int(r.uniform(20, 60) / DT)     # a dog can't ruin a brain: it holds one off
+                        self.log("dog_fought", o if (o := w.an_owner[a]) >= 0 else None, result="held one off")
                     else:
                         w.an_alive[a] = False
                         self.log("dog_died", o if (o := w.an_owner[a]) >= 0 else None)
@@ -703,8 +712,8 @@ class Sim(sound.SoundMixin, county.CountyMixin, traffic.TrafficMixin):
         # Rumour-only people are skeptical: most carry on with their day.
         U[:, A["routine"]] = np.where(aware == 0, 1.0, np.where((aware == 1) & ~und, 0.3, 0.1))
         U[:, A["sleep"]] = np.where(sleepy & (aware == 0), 1.5, np.where(sleepy & in_bld & ~seen, 0.4 + (1 - fear) * 0.3, -1))
-        U[:, A["flee"]] = np.where(seen & (und | (fear > 0.5) | dead_inside),
-                                   fear * 1.4 + (n_zclose > 2) * 0.4 - gunpower * 0.4 + dead_inside * SC["flee_dead_inside"], -1)
+        U[:, A["flee"]] = np.where(seen & (und | (fear > 0.5) | (dead_inside & und)),
+                                   fear * 1.4 + (n_zclose > 2) * 0.4 - gunpower * 0.4 + (dead_inside & und) * SC["flee_dead_inside"], -1)
         armed = gunpower | w.weapon[due] | (w.skill[due] >= 6)
         fight_ok = seen & armed & (d_z < (25 if True else 0)) & ((d_z < 8) | gunpower) & (n_zclose <= 1 + gunpower * 6 + skill * 3 + w.weapon[due] * 1)
         U[:, A["fight"]] = np.where(fight_ok & und, nerve * 0.6 + skill * 0.6 + gunpower * 0.6 - fear * 0.6, -1)
@@ -948,7 +957,7 @@ class Sim(sound.SoundMixin, county.CountyMixin, traffic.TrafficMixin):
             site = r.choice(["neck", "shoulder", "forearm", "hand", "leg"], p=[0.15, 0.2, 0.3, 0.2, 0.15])
             # A medic who understands, close by, can take a bitten hand/arm/leg before it spreads.
             if site in ("hand", "forearm", "leg"):
-                med = np.flatnonzero((np.linalg.norm(w.pos - w.pos[i], axis=1) < 4) & (w.medic >= 7) & w.knows_bites
+                med = np.flatnonzero((np.linalg.norm(w.pos - w.pos[i], axis=1) < 4) & (w.medic >= 7) & w.knows_bites & self.believing()
                                      & (w.state == HUMAN) & (np.arange(w.n) != i) & (w.busy_until < t))
                 if len(med) and r.random() < SC["amputation_base"] + w.medic[med].max() * 0.03:
                     m = int(med[np.argmax(w.medic[med])])
@@ -976,7 +985,8 @@ class Sim(sound.SoundMixin, county.CountyMixin, traffic.TrafficMixin):
                 self.log("walked_away", i, note="bitten; leaves so the others won't have to decide")
             self.emit("scream", *w.pos[i])     # a scream
             near = np.flatnonzero(np.linalg.norm(w.pos - w.pos[i], axis=1) < 15)
-            w.understands[near] = True
+            if self.believing():
+                w.understands[near] = True
             w.aware[near] = 2
             self.once("first_bite", "first_witnessed_bite", who=i, witnesses=int(len(near) - 1))
             hb_ = w.where(np.array([i]))[0]
@@ -1249,7 +1259,7 @@ class Sim(sound.SoundMixin, county.CountyMixin, traffic.TrafficMixin):
                     decision = "bandaged and put to bed; nobody here knows what a bite means yet"
                 elif w.empathy[boss] >= 6:
                     w.restrained[i] = True; decision = "restrained in a back room"
-                elif w.gun[boss] and w.nerve[boss] >= 8 and w.empathy[boss] < 4:
+                elif w.gun[boss] and w.nerve[boss] >= 8 and w.empathy[boss] < 4 and self.believing():
                     w.state[i] = DEAD; w.died_tick[i] = t; decision = "shot"
                     w.trust[fam] = np.maximum(0, w.trust[fam] - 5); w.morale[occ] = np.maximum(0, w.morale[occ] - 0.2)
                     self.emit("pistol", *w.pos[i])
@@ -1375,6 +1385,23 @@ def save_outcomes(sim):
               open(os.path.join(sim.out, "outcomes.json"), "w"))
 
 
+def write_live(sim, path):
+    """Where everyone is right now (index = agent id; state 4 = not in town), for map.html and live3d.html.
+    Skipped if the file is busy."""
+    w = sim.w
+    v = np.flatnonzero(w.v_state != traffic.GONE)
+    d = {"tick": sim.t, "x": np.round(w.pos[:, 0], 1).tolist(), "y": np.round(w.pos[:, 1], 1).tolist(),
+         "s": w.state.tolist(), "f": w.floor.tolist(), "names": {str(i): n for i, n in w.names.items()},
+         "cars": np.round(w.v_pos[v], 1).tolist(), "car_h": np.round(w.v_head[v], 2).tolist(), "car_s": w.v_state[v].tolist(),
+         "breached": np.flatnonzero(w.breached).tolist(), "lit": np.flatnonzero(w.lit).tolist()}
+    try:
+        with open(path + ".tmp", "w") as f:
+            json.dump(d, f, separators=(",", ":"))
+        os.replace(path + ".tmp", path)
+    except OSError:
+        pass
+
+
 def trim_log(path, t_cut):
     """Cut a log back to the ticks before t_cut (logs are in tick order; the header line stays)."""
     if not os.path.exists(path):
@@ -1401,6 +1428,7 @@ if __name__ == "__main__":
     ap.add_argument("--scenario", default=None, help="JSON file overriding SCENARIO knobs")
     ap.add_argument("--cast", default=None, help="cast.json from cast.py (names only; same story)")
     ap.add_argument("--resume", action="store_true", help="continue the run in --out from its last checkpoint")
+    ap.add_argument("--live", action="store_true", help="write live.json every sim minute for the live map (map.html)")
     ap.add_argument("--save", action="store_true", help="ask the run writing to --out to save and stop (continue it with --resume)")
     a = ap.parse_args()
     stop_file = os.path.join(a.out, "SAVE_AND_STOP")
@@ -1435,6 +1463,8 @@ if __name__ == "__main__":
     while sim.t < end:
         if sim.t % (TICKS_PER_MIN * 60) == 0:
             sim.checkpoint()
+        if a.live and sim.t % TICKS_PER_MIN == 0:
+            write_live(sim, os.path.join(a.out, "live.json"))
         if sim.t % TICKS_PER_MIN == 0 and os.path.exists(stop_file):
             os.remove(stop_file)
             break

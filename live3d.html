@@ -1,0 +1,250 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Greywater - live 3D</title>
+<!-- Live 3D view of a running simulation (three.js, MIT, loaded from jsDelivr). Needs the run started with
+     --live. Serve sim-studio/ and open /live3d.html?run=runs/ep2. -->
+<style>
+:root { color-scheme: dark; --panel: #1b1b1bee; --border: #2e2e2e; --text: #efefef; --muted: #a0a0a0; }
+* { box-sizing: border-box; }
+html, body { margin: 0; height: 100%; overflow: hidden; background: #0b1020; color: var(--text); font: 13px/1.4 system-ui, -apple-system, "Segoe UI", sans-serif; }
+#app { position: fixed; inset: 0; }
+.panel { position: fixed; z-index: 5; background: var(--panel); border: 1px solid var(--border); border-radius: 10px; padding: 10px 12px; }
+#top { top: 12px; left: 12px; width: 250px; }
+#top h1 { font-size: 15px; margin: 0 0 2px; }
+.muted { color: var(--muted); }
+.legend { display: grid; grid-template-columns: auto 1fr auto; gap: 3px 8px; margin: 8px 0; align-items: center; font-variant-numeric: tabular-nums; }
+.legend b { text-align: right; font-weight: 600; }
+.dot { width: 10px; height: 10px; border-radius: 50%; display: inline-block; }
+select, button { background: #262626; color: var(--text); border: 1px solid var(--border); border-radius: 6px; padding: 3px 6px; font: inherit; }
+.row { display: flex; gap: 6px; align-items: center; margin-top: 6px; }
+.row label { flex: none; width: 58px; color: var(--muted); }
+.row select { flex: 1; min-width: 0; }
+#help { bottom: 12px; left: 12px; color: var(--muted); }
+#tip { pointer-events: none; display: none; max-width: 320px; }
+.tag { position: fixed; pointer-events: none; font-size: 12px; padding: 1px 6px; border-radius: 4px; background: #000a; white-space: nowrap; transform: translate(-50%, -140%); }
+a { color: #84b9f3; }
+</style>
+<script type="importmap">
+{ "imports": { "three": "https://cdn.jsdelivr.net/npm/three@0.170.0/build/three.module.js",
+               "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.170.0/examples/jsm/" } }
+</script>
+</head>
+<body>
+<div id="app"></div>
+<div class="panel" id="top">
+  <h1 id="title">Greywater - live 3D</h1>
+  <div class="muted" id="clock">Loading...</div>
+  <div class="legend" id="legend"></div>
+  <div class="row"><label for="mode">Buildings</label>
+    <select id="mode"><option value="xray">See-through</option><option value="cut">Cut away (low walls)</option><option value="solid">Solid</option></select></div>
+  <div class="row"><label for="follow">Follow</label><select id="follow"><option value="">Nobody (free camera)</option></select></div>
+  <div class="row"><label for="size">People</label>
+    <select id="size"><option value="auto">Bigger when zoomed out</option><option value="real">Real size</option></select></div>
+  <div class="muted" style="margin-top:8px"><a id="map" href="#">2D map</a> &middot; <a id="dash" href="#">Charts</a></div>
+</div>
+<div class="panel" id="help">Drag to orbit, right-drag to pan, scroll to zoom. Hover a building to see who is inside, floor by floor.</div>
+<div class="panel" id="tip"></div>
+<script type="module">
+import * as THREE from "three";
+import { OrbitControls } from "three/addons/controls/OrbitControls.js";
+
+const RUN = new URLSearchParams(location.search).get("run") || "runs/ep3";
+document.getElementById("map").href = `map.html?run=${RUN}`;
+document.getElementById("dash").href = `dashboard.html?run=${RUN}`;
+if (window.top !== window) document.getElementById("dash").parentElement.hidden = true;   // inside the dashboard: no links back to it
+const TPD = 43200, FLOOR_H = 3.2;
+// Same colours as the video's HUD.
+const STATES = [{ name: "Alive", color: 0x3ccf6e }, { name: "Bitten", color: 0xf2a600 }, { name: "Zombie", color: 0xec4647 }, { name: "Put down", color: 0x6f6f6f }];
+const hex = c => "#" + c.toString(16).padStart(6, "0");
+const getJson = async p => { const r = await fetch(`${p}?_=${Date.now()}`, { cache: "no-store" }); if (!r.ok) throw new Error(r.status); return r.json(); };
+const simTime = t => { const d = Math.floor(t / TPD) + 1, s = (t % TPD) * 2;
+  return `Day ${d}, ${String(Math.floor(s / 3600)).padStart(2, "0")}:${String(Math.floor(s / 60) % 60).padStart(2, "0")}`; };
+
+const plan = await getJson(`${RUN}/plan.json`).catch(() => null);
+if (!plan) { document.getElementById("clock").textContent = `Can't read ${RUN}/plan.json.`; throw new Error("no plan"); }
+document.getElementById("title").textContent = `Greywater - ${RUN.split("/").pop()} live 3D`;
+
+// ---- scene. Plan x -> world x, plan y -> world z, up is y.
+const renderer = new THREE.WebGLRenderer({ antialias: true });
+renderer.setPixelRatio(Math.min(devicePixelRatio, 2)); renderer.setSize(innerWidth, innerHeight);
+document.getElementById("app").appendChild(renderer.domElement);
+const scene = new THREE.Scene();
+const camera = new THREE.PerspectiveCamera(40, innerWidth / innerHeight, 1, 5000);
+const controls = new OrbitControls(camera, renderer.domElement);
+const reach = plan.w * 0.55 / Math.min(1, camera.aspect * 0.9);                  // pull back further in a narrow window
+controls.target.set(plan.w / 2, 0, plan.h / 2); camera.position.set(plan.w / 2 - reach * 0.35, reach * 1.05, plan.h / 2 + reach * 0.75);
+controls.maxPolarAngle = Math.PI * 0.47; controls.enableDamping = true; controls.update();
+const hemi = new THREE.HemisphereLight(0xdfe9ff, 0x2a3020, 1.2); scene.add(hemi);
+const sun = new THREE.DirectionalLight(0xfff1dc, 1.6); sun.position.set(-300, 600, -200); scene.add(sun);
+
+const flat = (r, color, y) => { const m = new THREE.Mesh(new THREE.PlaneGeometry(r.w, r.h), new THREE.MeshLambertMaterial({ color }));
+  m.rotation.x = -Math.PI / 2; m.position.set(r.x + r.w / 2, y, r.y + r.h / 2); scene.add(m); return m; };
+flat({ x: 0, y: 0, w: plan.w, h: plan.h }, 0x3f5a35, 0);
+(plan.fields || []).forEach(f => flat(f, f.kind === "pasture" ? 0x58703f : 0x4d7a3e, 0.02));
+(plan.lots || []).forEach(l => flat(l, 0x4a6a3c, 0.03));
+(plan.parks || []).forEach(p => flat(p, 0x4f7f40, 0.04));
+(plan.paved || []).forEach(p => flat(p, 0x5a5a5a, 0.05));
+(plan.roads || []).forEach(r => flat(r, r.kind === "dirt" ? 0x6b5c44 : r.kind === "highway" ? 0x404040 : 0x4a4a4a, r.kind === "highway" ? 0.07 : 0.06));
+flat({ x: plan.river[0], y: 0, w: plan.river[1] - plan.river[0], h: plan.h }, 0x2b5a80, 0.08);
+(plan.ponds || []).forEach(p => flat(p, 0x2b5a80, 0.08));
+(plan.bridges || []).forEach(b => { const m = new THREE.Mesh(new THREE.BoxGeometry(b.w, 0.8, b.h), new THREE.MeshLambertMaterial({ color: 0x777777 }));
+  m.position.set(b.x + b.w / 2, 0.4, b.y + b.h / 2); scene.add(m); });
+{ // trees
+  const g = new THREE.ConeGeometry(1.8, 6, 6); g.translate(0, 3, 0);
+  const t = new THREE.InstancedMesh(g, new THREE.MeshLambertMaterial({ color: 0x2f5a2b }), plan.trees.length), M = new THREE.Matrix4();
+  plan.trees.forEach(([x, y], i) => { const s = 0.7 + ((i * 7919) % 100) / 160; t.setMatrixAt(i, M.makeScale(s, s, s).setPosition(x, 0, y)); });
+  scene.add(t);
+}
+
+// ---- buildings: one group each, three looks (see-through, cut away, solid)
+const KIND = { house: 0xc9b8a0, farmhouse: 0xd2c2a4, apartment: 0xa9aeb8, hospital: 0xe4e4e4, police: 0x8796b0, school: 0xc7b48a,
+               church: 0xd8cdbb, barn: 0x8e4a3a, bunker: 0x707070, compound: 0x8a9070, barracks: 0x8a9070, hq: 0x8a9070 };
+const buildings = plan.buildings.map(b => {
+  const h = Math.max(1, b.floors || 1) * FLOOR_H, color = KIND[b.kind] || 0xbdb4a6;
+  const mat = new THREE.MeshLambertMaterial({ color, transparent: true, opacity: 0.16, depthWrite: false, emissive: 0x000000 });
+  const box = new THREE.Mesh(new THREE.BoxGeometry(b.w, h, b.h), mat); box.position.set(b.x + b.w / 2, h / 2, b.y + b.h / 2);
+  box.userData.b = b; scene.add(box);
+  const edges = new THREE.LineSegments(new THREE.EdgesGeometry(box.geometry), new THREE.LineBasicMaterial({ color, transparent: true, opacity: 0.55 }));
+  edges.position.copy(box.position); scene.add(edges);
+  const slab = new THREE.Mesh(new THREE.BoxGeometry(b.w, 0.15, b.h), new THREE.MeshLambertMaterial({ color: 0x6d6259 }));
+  slab.position.set(b.x + b.w / 2, 0.1, b.y + b.h / 2); scene.add(slab);
+  return { b, h, box, edges, mat };
+});
+function setMode(mode) {
+  buildings.forEach(o => {
+    const cut = mode === "cut", solid = mode === "solid";
+    o.box.scale.y = cut ? Math.min(1, 1.3 / o.h) : 1; o.box.position.y = (cut ? Math.min(o.h, 1.3) : o.h) / 2;
+    o.edges.scale.y = o.box.scale.y; o.edges.position.y = o.box.position.y;
+    o.mat.opacity = solid ? 1 : cut ? 0.55 : 0.16; o.mat.depthWrite = solid || cut; o.mat.needsUpdate = true;
+  });
+}
+document.getElementById("mode").addEventListener("change", e => setMode(e.target.value)); setMode("xray");
+
+// ---- people and cars: instanced
+const N = 7000;
+const capsule = new THREE.CapsuleGeometry(0.3, 1.1, 3, 8); capsule.translate(0, 0.85, 0);
+const people = new THREE.InstancedMesh(capsule, new THREE.MeshLambertMaterial(), N); people.count = 0;
+people.instanceMatrix.setUsage(THREE.DynamicDrawUsage); people.frustumCulled = false; scene.add(people);   // instances move: never cull by the stale bounds
+const carGeo = new THREE.BoxGeometry(4.4, 1.5, 1.9); carGeo.translate(0, 0.75, 0);
+const cars = new THREE.InstancedMesh(carGeo, new THREE.MeshLambertMaterial(), 1500); cars.count = 0; cars.frustumCulled = false; scene.add(cars);
+
+let prev = null, cur = null, frameAt = 0, interval = 2000;
+const tags = {}, followSel = document.getElementById("follow");
+function onFrame(l) {
+  const now = performance.now();
+  if (cur) { interval = Math.min(6000, Math.max(500, 0.7 * interval + 0.3 * (now - frameAt))); prev = shown(); }
+  cur = l; frameAt = now;
+  people.count = l.s.length;
+  for (let i = 0; i < l.s.length; i++) if (l.s[i] < 4) people.setColorAt(i, new THREE.Color(STATES[l.s[i]].color));
+  if (people.instanceColor) people.instanceColor.needsUpdate = true;
+  // cars
+  cars.count = l.cars.length; const M = new THREE.Matrix4(), q = new THREE.Quaternion(), up = new THREE.Vector3(0, 1, 0);
+  l.cars.forEach(([x, y], i) => { q.setFromAxisAngle(up, -l.car_h[i]); M.compose(new THREE.Vector3(x, 0, y), q, new THREE.Vector3(1, 1, 1)); cars.setMatrixAt(i, M);
+    cars.setColorAt(i, new THREE.Color(l.car_s[i] === 1 ? 0xe8e8e8 : l.car_s[i] >= 2 ? 0x7a4a3a : 0x8c93a0)); });
+  cars.instanceMatrix.needsUpdate = true; if (cars.instanceColor) cars.instanceColor.needsUpdate = true;
+  // buildings: broken into -> red edges; lit windows glow at night
+  const br = new Set(l.breached), lit = new Set(l.lit), night = isNight(l.tick);
+  buildings.forEach(o => { o.edges.material.color.set(br.has(o.b.id) ? 0xff4040 : (KIND[o.b.kind] || 0xbdb4a6));
+    o.mat.emissive.set(night && lit.has(o.b.id) ? 0x6a4a10 : 0x000000); });
+  // legend, names, follow list
+  const n = [0, 0, 0, 0]; l.s.forEach(s => { if (s < 4) n[s]++; });
+  document.getElementById("legend").innerHTML = STATES.map((s, i) => `<span class="dot" style="background:${hex(s.color)}"></span><span>${s.name}</span><b>${n[i].toLocaleString("en-US")}</b>`).join("");
+  for (const [id, name] of Object.entries(l.names)) {
+    if (!tags[id]) { tags[id] = Object.assign(document.createElement("div"), { className: "tag" }); document.body.appendChild(tags[id]);
+      followSel.add(new Option(name, id)); }
+    const s = l.s[id]; tags[id].textContent = name + (s === 1 ? " (bitten)" : s === 2 ? " (turned)" : s === 3 ? " (put down)" : "");
+    tags[id].style.color = s < 4 ? hex(STATES[s].color) : "#999"; tags[id].hidden = s === 4;
+  }
+  sky(l.tick);
+}
+// Positions between two frames: slide from the last shown spot to the new one; jumps over 60 m snap.
+function shown() {
+  const k = prev ? Math.min(1, (performance.now() - frameAt) / interval) : 1, n = cur.s.length, out = { x: new Float32Array(n), y: new Float32Array(n), f: new Float32Array(n) };
+  for (let i = 0; i < n; i++) {
+    let x = cur.x[i], y = cur.y[i], f = cur.f[i];
+    if (prev && i < prev.x.length) { const dx = x - prev.x[i], dy = y - prev.y[i];
+      if (dx * dx + dy * dy < 3600) { x = prev.x[i] + dx * k; y = prev.y[i] + dy * k; f = prev.f[i] + (f - prev.f[i]) * k; } }
+    out.x[i] = x; out.y[i] = y; out.f[i] = f;
+  }
+  return out;
+}
+const isNight = t => { const h = (t % TPD) * 2 / 3600; return h < 6 || h >= 20; };
+function sky(t) {
+  const h = (t % TPD) * 2 / 3600, day = Math.max(0, Math.sin((h - 6) / 14 * Math.PI));
+  const c = new THREE.Color(0x0b1020).lerp(new THREE.Color(0x9cc4e4), day);
+  scene.background = c; renderer.setClearColor(c);
+  sun.intensity = 0.25 + 1.5 * day; hemi.intensity = 0.35 + 0.9 * day;
+}
+
+// ---- per animation frame: place people (bigger when zoomed out, so a crowd still reads)
+const M = new THREE.Matrix4(), Q = new THREE.Quaternion(), lie = new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 0, 1), Math.PI / 2), S = new THREE.Vector3(), P = new THREE.Vector3();
+function animate() {
+  requestAnimationFrame(animate);
+  controls.update();
+  if (cur) {
+    const pos = shown(), dist = camera.position.distanceTo(controls.target);
+    const g = document.getElementById("size").value === "auto" ? Math.min(6, Math.max(1, dist / 120)) : 1;
+    for (let i = 0; i < cur.s.length; i++) {
+      const s = cur.s[i];
+      if (s === 4) { M.makeScale(0, 0, 0); people.setMatrixAt(i, M); continue; }
+      P.set(pos.x[i], pos.f[i] * FLOOR_H, pos.y[i]);
+      if (s === 3) { S.set(1, g * 0.7, g); M.compose(P.setY(P.y + 0.3), lie, S); }
+      else { S.set(g, g, g); M.compose(P, Q, S); }
+      people.setMatrixAt(i, M);
+    }
+    people.instanceMatrix.needsUpdate = true;
+    const fid = followSel.value;
+    if (fid && cur.s[fid] < 4) { const tx = pos.x[fid], tz = pos.y[fid], dx = tx - controls.target.x, dz = tz - controls.target.z;
+      controls.target.x += dx * 0.08; controls.target.z += dz * 0.08; camera.position.x += dx * 0.08; camera.position.z += dz * 0.08; }
+    for (const [id, el] of Object.entries(tags)) {
+      if (el.hidden) continue;
+      const v = new THREE.Vector3(pos.x[id], pos.f[id] * FLOOR_H + 2.2 * g, pos.y[id]).project(camera);
+      const vis = v.z < 1 && Math.abs(v.x) < 1.1 && Math.abs(v.y) < 1.1;
+      el.style.display = vis ? "block" : "none";
+      if (vis) { el.style.left = (v.x + 1) / 2 * innerWidth + "px"; el.style.top = (1 - v.y) / 2 * innerHeight + "px"; }
+    }
+  }
+  renderer.render(scene, camera);
+}
+animate();
+
+// ---- hover a building: who is inside, floor by floor
+const ray = new THREE.Raycaster(), mouse = new THREE.Vector2(), tip = document.getElementById("tip");
+renderer.domElement.addEventListener("pointermove", e => {
+  if (!cur || e.buttons) { tip.style.display = "none"; return; }
+  mouse.set(e.clientX / innerWidth * 2 - 1, -e.clientY / innerHeight * 2 + 1); ray.setFromCamera(mouse, camera);
+  const hit = ray.intersectObjects(buildings.map(o => o.box))[0];
+  if (!hit) { tip.style.display = "none"; return; }
+  const b = hit.object.userData.b, floors = {};
+  for (let i = 0; i < cur.s.length; i++) {
+    const s = cur.s[i]; if (s === 4 || cur.x[i] < b.x || cur.x[i] >= b.x + b.w || cur.y[i] < b.y || cur.y[i] >= b.y + b.h) continue;
+    (floors[cur.f[i]] ||= [0, 0, 0, 0])[s]++;
+  }
+  const named = Object.entries(cur.names).filter(([k]) => cur.s[k] < 4 && cur.x[k] >= b.x && cur.x[k] < b.x + b.w && cur.y[k] >= b.y && cur.y[k] < b.y + b.h).map(([, v]) => v);
+  const rows = Object.keys(floors).sort((a, c) => a - c).map(f => `<div>${(b.floors || 1) > 1 ? `Floor ${+f + 1}: ` : ""}` +
+    floors[f].map((n, i) => n ? `<span class="dot" style="background:${hex(STATES[i].color)}"></span> ${n} ${STATES[i].name.toLowerCase()}` : "").filter(Boolean).join(" &nbsp;") + "</div>").join("");
+  tip.innerHTML = `<b>${b.name || b.kind}</b> <span class="muted">${b.kind}${(b.floors || 1) > 1 ? `, ${b.floors} floors` : ""}${cur.breached.includes(b.id) ? ", broken into" : ""}</span>` +
+    (rows || `<div class="muted">nobody inside</div>`) + (named.length ? `<div class="muted">${named.join(", ")}</div>` : "");
+  tip.style.display = "block"; tip.style.left = Math.min(e.clientX + 14, innerWidth - tip.offsetWidth - 8) + "px"; tip.style.top = Math.min(e.clientY + 14, innerHeight - tip.offsetHeight - 8) + "px";
+});
+addEventListener("resize", () => { camera.aspect = innerWidth / innerHeight; camera.updateProjectionMatrix(); renderer.setSize(innerWidth, innerHeight); });
+
+// ---- poll the run
+let lastTick = -1, lastNew = Date.now();
+async function poll() {
+  try {
+    const l = await getJson(`${RUN}/live.json`);
+    if (l.tick !== lastTick) { lastTick = l.tick; lastNew = Date.now(); if (l.f) onFrame(l); }
+    const stale = (Date.now() - lastNew) / 1000;
+    document.getElementById("clock").innerHTML = l.f ? simTime(l.tick) + (stale > 20 ? ` - no new frame for ${Math.round(stale)} s` : " - live")
+      : "This run's live.json is from an older engine. Resume it with <b>--live</b> again.";
+  } catch { document.getElementById("clock").innerHTML = `No live.json in ${RUN} yet. Start or resume the run with <b>--live</b>.`; }
+  setTimeout(poll, 700);
+}
+poll();
+</script>
+</body>
+</html>
