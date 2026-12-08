@@ -1,4 +1,5 @@
-# Windows: log a running simulation's RAM, CPU and disk every 5 minutes to <run>/resources.csv until it stops.
+# Windows: log a running simulation's RAM, CPU and disk every 5 minutes to <run>/resources.csv, through pauses,
+# until the run has finished.
 # The dashboard shows these as charts. Start it after the engine:
 #   powershell -ExecutionPolicy Bypass -File tools\track_resources.ps1 -Run runs\ep1
 param([Parameter(Mandatory = $true)][string]$Run, [int]$Every = 300)
@@ -11,7 +12,13 @@ Start-Sleep -Seconds 20
 while ($true) {
     $p = Get-CimInstance Win32_Process -Filter "Name='python.exe'" | Where-Object { $_.CommandLine -match 'engine\.py' -and $_.CommandLine -match $name } |
          Sort-Object WorkingSetSize -Descending | Select-Object -First 1
-    if ($null -eq $p) { break }
+    if ($null -eq $p) {                                   # paused (--save, ram_guard): wait for --resume; stop once it's finished
+        if (Select-String -Path (Join-Path $Run "engine.log") -Pattern "saved at day \d+ 00:00$" -Quiet -ErrorAction SilentlyContinue) {
+            $last = (Get-Content (Join-Path $Run "engine.log") -Tail 1)
+            if ($last -notmatch "continue with") { break }
+        }
+        Start-Sleep -Seconds 60; continue
+    }
     $f = (Get-Content (Join-Path $Run "stats.csv") -Tail 1 -ErrorAction SilentlyContinue) -split ','
     if ($f.Count -lt 3 -or $f[1] -notmatch '^\d+$') { Start-Sleep -Seconds 20; continue }    # no stats row yet
     $os = Get-CimInstance Win32_OperatingSystem

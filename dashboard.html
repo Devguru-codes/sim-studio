@@ -135,7 +135,8 @@ const fmt = n => Math.round(n).toLocaleString("en-US");
 function parseCsv(text) {
   const lines = text.replace(/^﻿/, "").trim().split(/\r?\n/);
   const head = lines.shift().split(",");
-  return lines.filter(l => /^[\d]/.test(l)).map(l => { const v = l.split(","), o = {};
+  // Only whole rows: the last one may still be being written by the simulation.
+  return lines.filter(l => /^[\d]/.test(l) && l.split(",").length === head.length).map(l => { const v = l.split(","), o = {};
     head.forEach((h, i) => o[h] = isNaN(+v[i]) ? v[i] : +v[i]); return o; });
 }
 
