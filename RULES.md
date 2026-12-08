@@ -1,0 +1,266 @@
+# Simulation rules
+
+Every rule the simulation follows, in plain words. The numbers live in `SCENARIO` at the top of
+[sim/engine.py](sim/engine.py). Change them there, or override them with `--scenario file.json`.
+Why the rules are what they are is in [RESEARCH.md](RESEARCH.md).
+
+## Time and space
+
+- One tick is **2 seconds**, a sim minute is 30 ticks, and a day is 43,200 ticks.
+- One map cell is **1 metre**. The town is 1,000 × 540 m, with a river, two bridges, a highway and farms.
+- The run is deterministic: **seed 7** gives the same story every time. A checkpoint is saved every
+  sim hour, and `replay.py` re-runs any window from one exactly.
+- Each tick runs in this order: turning → seeing → hearing → news → fear → decisions → fighting and
+  bites → movement → cars → doors → animals → hourly (food, social life, county).
+
+## Who is in the town
+
+- About **5,000 people**: families, couples, singles, students and retirees, with real ages.
+  - Most live in houses, the apartment towers and flats over the downtown shops.
+  - 60–90 people are in the hospital at midnight (staff and patients).
+  - 3 police officers, and 40 National Guard soldiers in the barracks.
+  - 3 prepper households have backyard bunkers.
+- Each person has personality scores from 1 to 10: nerve, fitness, skill, empathy, leadership,
+  honesty and medic skill.
+- Some people own guns and ammo, which is more common on farms and among veterans, hunters and preppers.
+- Dogs and livestock: a dog barks at the dead, and sometimes fights one off.
+- **The county**: 6 more towns and farm districts, about 40,000 people in total. They are modelled
+  as whole populations, not individuals. Where the county meets the map, it turns into individuals:
+  hordes walk in along the roads and refugees arrive.
+- A **reserve** of 1,500 off-map people supplies those arrivals.
+
+## The states
+
+| State | Meaning |
+|---|---|
+| HUMAN | Alive and not bitten. |
+| INFECTED | Bitten. Still a person until they turn. May be hiding it. |
+| ZOMBIE | Dead and up. |
+| DEAD | Put down for good: the brain is destroyed. The HUD shows this as **PUT DOWN**. |
+| ABSENT | Not in Greywater yet (reserve). |
+
+## How it starts
+
+On the night before day 1, a sick stray dog starts a chain of bites: a trucker, a vet tech, her
+daughter, and a bartender. That makes **four bitten people**. They are in different parts of town, and
+each hides the bite for their own reason. Nobody in Greywater knows anything yet.
+
+## Bites and turning
+
+- **Everyone who dies gets up**, unless the brain is destroyed (Romero rule). This includes people
+  who are bitten, mauled, starve, die after an amputation or are hit by a car. Only a shot or a blow
+  to the head keeps a body down.
+- Time to turn depends on where the bite is:
+
+  | Bite site | Time to turn |
+  |---|---|
+  | Neck | 6–36 min |
+  | Shoulder | 2–8 h |
+  | Forearm | 4–20 h |
+  | Hand | 6–30 h |
+  | Leg | 5–24 h |
+  | Mauled by 3 or more | 10–60 min |
+
+- A zombie that grabs someone holds on for **3 ticks (6 s)** before the bite lands. Then it stays busy
+  feeding for **40–120 s**, and grabs nobody else in that time. That is what gives a room time to run.
+- When 3 or more zombies hold one person, there is a 15% chance per bite that they are **mauled**.
+- **Escape:** each tick, a held person may break free.
+  - The chance starts at 30%. Fitness and stamina raise it, and so does each person helping them (+15%).
+  - Each extra zombie holding on lowers it by 12%.
+  - Escaping leaves an injury.
+- **Amputation:** a medic (skill 7 or more) who knows what bites mean, within 4 m, can take off a
+  bitten hand, forearm or leg.
+  - Success chance: 25% plus 3% per medic skill point.
+  - The patient survives about 65% of the time (better with a more skilled medic). If they die, they get up.
+  - The medic is busy for 20 minutes per patient.
+- **Hidden bites:** the fever shows after about 40% of the time to turn. People sheltering together can
+  notice it (15% per hour, scaled by medic skill, and 6× at Guard checkpoints). What happens next
+  depends on who is in charge:
+
+  | Who is in charge | What they do |
+  |---|---|
+  | Nobody there understands bites | Bandage the person and put them to bed. |
+  | An empathetic leader | Restrain them in a back room. Restrained zombies can work loose. |
+  | A hard, armed leader | Shoot them in the head. They stay down, and the family's trust collapses. |
+  | Anyone else | Send them out. |
+
+- Watching someone turn within 12 m teaches everyone nearby **what a bite means**.
+
+## The dead
+
+- **Speed:**
+
+  | Mode | Speed |
+  |---|---|
+  | Wander | 0.3 m/s |
+  | Hunt | 0.8 m/s |
+  | Chase | 1.15 m/s |
+  | Lunge (within 3 m) | 1.6 m/s |
+
+  A walking person moves at 1.3 m/s, and a sprinting one at 2.8–5 m/s while their stamina lasts.
+- **They rot:** they get slower each day, down to 35% speed after 50 days.
+- **Poor sight:** 10 m by day, 6 m by night. **Good hearing:** see Sound below.
+- They go for the loudest recent sound. A louder new sound pulls them off an old goal.
+- At night, lit windows pull them from 50 m away.
+- **Herding:** idle dead follow a neighbour that is going somewhere, which is how hordes form.
+- No tools and no doorknobs, so a closed door stops them until they break it. They can't swim.
+- They never tire and never sleep.
+
+## Breaking in
+
+- A mob pushes with all its bodies, up to **12** at once. Below the mob size, a door only rattles (10% force).
+- **Doors:**
+
+  | Door | Hit points |
+  |---|---|
+  | House | 90 |
+  | Shop (default) | 150 |
+  | Hospital, school | 60 |
+  | Compound gate | 900 |
+  | Armory | 1,500 |
+  | Bunker | 2,500 |
+
+  A crowd of 6 or more does 0.04 hp per body per tick. A house door takes about 12 minutes with 6
+  bodies and about 6 minutes with 12.
+- **Plate glass:** it takes 10 or more bodies, and fewer do nothing. A crowd breaks it in about 5–6 minutes.
+  Once it goes, the opening is open to everyone.
+- **Car windows:** 6 or more bodies around a stopped car with people inside break in after about 7
+  minutes, or about 4 minutes with 12 bodies.
+- **Barricading:** people inside pile furniture and boards against the door, adding hit points up to
+  6× the door's strength. While 6 or more zombies are pushing, barricading works at only 30% efficiency.
+- People open doors as they pass. People in a panic leave them open.
+
+## The living: how people decide
+
+Every **10 seconds** (staggered), each aware person scores every option. They pick the best,
+with a little randomness, because people aren't perfectly rational.
+
+| Action | Who picks it |
+|---|---|
+| routine | Unaware people go to work (8:00–16:00) or home. Rumour-only people mostly carry on. |
+| sleep | 23:00–06:30, indoors and with nothing in sight. |
+| shelter | Default once warned. Preppers go below at the first rumour and seal the door. |
+| barricade | People who understand, indoors, while the door isn't already 3× reinforced. |
+| gather | Family is split up: they go home to meet. This comes before fleeing. |
+| flee | They see the dead and understand or are scared, or the dead are inside with them. Guns make it less likely. |
+| fight | They understand, are armed or skilled, and aren't outnumbered. Soldiers are more likely. |
+| help | They see a "sick, bleeding person" before anyone understands. Driven by empathy. |
+| hide | Indoors with the dead close and low nerve. |
+| scavenge | No food here, hungry, and the capable ones in a group. Night favours the skilled. |
+| evacuate | They know the east side is safe, are on the west side, and their family isn't missing. |
+| frozen | Fear beats their nerve. This is rare. |
+| block_bridge | Police after day 1; from day 2, a third of the soldiers. |
+
+- **Commitment:** once they choose, people stick with it for about 90 s. Only flee or frozen can interrupt.
+- **Groups:**
+  - Leaders (leadership 7 or more) recruit aware people within 8 m.
+  - Followers copy their leader's choice when their own best option is weak, with a chance that grows with their trust.
+  - Trust grows by surviving together. People leave a group when trust falls below 2.5.
+- **Training:** soldiers, police, veterans and hunters feel only half the fear.
+- **Tiredness and morale:** tired, low-morale people lose nerve. After 16 h awake they are exhausted,
+  and 6 h of sleep restores them.
+
+## What people know
+
+- **Awareness levels:**
+
+  | Level | Meaning |
+  |---|---|
+  | 0 | Knows nothing. |
+  | 1 | Heard a rumour, a sound, a phone call, or the broadcast. |
+  | 2 | Has seen the dead. |
+
+- **Understands:** about 90 s of watching one, or the broadcast (50% of listeners). Only people who
+  understand fight to kill.
+- **Knows bites:** learned by watching someone turn, being told, or hearing the broadcast.
+- **News spreads:**
+  - Every 5 minutes, an aware, awake household phones its members (50% chance each).
+  - Awake people within 3 m talk to each other (60%).
+  - They share what they know about bites and the safe east side.
+- **Emergency broadcast** (day 2, 08:00): 75% of people indoors hear "Stay indoors. Lock your doors.
+  Avoid the injured."
+- **Seeing:** people see 35 m by day and 12 m by night, in the same space and on the same floor.
+  Windows let them see 6 m.
+- **Fear:**
+  - rises with nearby threats;
+  - falls slowly when safe;
+  - falls faster in company.
+
+## Fighting
+
+- **Guns:**
+  - People who understand and are fighting shoot at the nearest visible zombie, up to 28 m by day or
+    12 m by night.
+  - Hit chance: 20% plus 6% per skill point, minus 10% at night. A hit is a head shot (put down), and
+    every shot is loud.
+  - Skilled people avoid shooting at very close range, because they've learned guns bring more of the dead.
+- **Melee:** fighters and helpers can put down a zombie that grabs someone. The chance grows with
+  skill, a weapon (+15%) and each helper (+12%).
+- **Dogs:** a dog that meets a zombie kills it 25% of the time. Otherwise the dog dies.
+- **Cars:**
+  - Cars kill the dead they hit.
+  - In a panic, cars can hit the living, who die and then get up.
+  - Stopped cars get swarmed (see Breaking in).
+
+## Floors
+
+- Apartments, the hospital and flats have several floors. Houses count as one storey.
+- At night, residents are on their own floor. The dead climb the stairs toward the living in the same
+  building, about one floor every 3 minutes.
+- Seeing and grabbing happen only on the same floor.
+
+## Sound
+
+- Each sound has a loudness at 1 m. It falls by 20·log10(distance). Each wall costs 15 dB, and the
+  earth over a bunker another 25 dB.
+- A sound is heard where it beats the background noise: 45 dB by day, 30 dB at night. So a gunshot
+  carries about 5× farther at night.
+- **Loudness:**
+
+  | Sound | dB at 1 m |
+  |---|---|
+  | Crash | 118 |
+  | Rifle | 112 |
+  | Siren | 110 |
+  | Pistol | 102 |
+  | Car alarm | 98 |
+  | Glass break | 90 |
+  | Scream | 88 |
+  | Door bash | 80 |
+  | Running feet | 58 |
+
+- The dead go to sound. For the living, a sound may raise awareness, but most people dismiss a single bang.
+
+## Cars and traffic
+
+- Every household car is parked where the renderer draws it.
+- People who leave walk to their car (within 60 m), wait for family, and drive along the roads to a way out.
+- Cars honk when stuck and are abandoned after 15 minutes in a jam.
+- Car alarms go off when the dead bump parked cars.
+- Through traffic runs on the highway until the county knows. Some refugees arrive by car.
+
+## Food
+
+- Each building has food measured in person-days: a house 4–15, a store 1,500–3,000, the compound 6,000–9,000.
+- Every hour, the people in a building eat 1/24 of a day each.
+- With no food, hunger grows. After about **21 days** without food a person dies, and gets up.
+- Scavengers carry 5 days of food home from other buildings.
+
+## Rules for running it
+
+- Keep `--seed 7`. Replays must match the run exactly.
+- After any change in `sim/`, run `python -I sim/test_replay.py`, and
+  `python -I sim/test_replay.py runs/<run>` on a finished run.
+- Run one heavy job at a time: the simulation or Blender, never both, on a 16 GB machine.
+- Never delete `runs/` or `renders/` without asking.
+
+## Pausing and resuming a run
+
+- `python sim/engine.py --save --out runs/X` asks the run writing to `runs/X` to save and stop. It
+  checks once a sim minute, then writes a checkpoint and exits.
+- `python sim/engine.py --resume --days 100 --out runs/X` continues from the newest checkpoint. It
+  first cuts `stats.csv`, `events.jsonl` and `sounds.jsonl` back to that moment, so nothing is doubled.
+  The result is byte-identical to a run that never stopped.
+- A killed run (crash, closed window, `TaskStop`) can be resumed the same way. It loses at most the
+  last sim hour, which gets re-simulated.
+- A finished run saves its end state, so raising `--days` with `--resume` extends it.

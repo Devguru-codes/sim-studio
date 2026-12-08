@@ -364,9 +364,9 @@ class Plan:
         bw = min(46, (x1 - x0) - 10)
         names = ["Greywater Court", "Elm Terrace", "Riverside Flats", "Oak Gardens", "Linden House", "Park View"]
         for face, y in (("S", y0 + 3), ("N", y1 - 3 - 15)):
-            self.building("apartment", x0 + 4, y, bw, 15, face, name=str(r.choice(names)), floors=int(r.integers(5, 9)))
+            self.building("apartment", x0 + 4, y, bw, 15, face, name=str(r.choice(names)), floors=int(r.integers(8, 14)))
             if x1 - x0 - bw > 40:
-                self.building("apartment", x0 + bw + 14, y, (x1 - x0) - bw - 18, 15, face, name=str(r.choice(names)), floors=int(r.integers(4, 8)))
+                self.building("apartment", x0 + bw + 14, y, (x1 - x0) - bw - 18, 15, face, name=str(r.choice(names)), floors=int(r.integers(7, 13)))
         self.paved.append({"kind": "parking", **rect(x0 + 4, y0 + 22, x1 - x0 - 8, 12)})
         cy0 = y0 + 36
         self.parks.append({"kind": "courtyard", **rect(x0 + 4, cy0, x1 - x0 - 8, max(4, (y1 - 19) - cy0 - 2))})

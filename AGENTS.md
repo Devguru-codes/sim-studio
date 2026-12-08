@@ -1,6 +1,6 @@
 # Guide for AI coding agents
 
-This repo makes faceless "I Simulated 100 Days of X" videos. The parts: an agent simulation (`sim/`), a shot director, a Blender renderer (`render/`), Kokoro TTS narration and ffmpeg assembly. All tools are free and open source. [README.md](README.md) has the full commands, and [IDEAS.md](IDEAS.md) has the new-concept ideas with the files each one touches. Read both before doing anything else.
+This repo makes faceless "I Simulated 100 Days of X" videos. The parts: an agent simulation (`sim/`), a shot director, a Blender renderer (`render/`), Kokoro TTS narration and ffmpeg assembly. All tools are free and open source. [README.md](README.md) has the full commands, and [IDEAS.md](IDEAS.md) has the new-concept ideas with the files each one touches. Read both before doing anything else. [RULES.md](RULES.md) lists every simulation rule, and [RESEARCH.md](RESEARCH.md) explains why each rule is what it is. Keep RULES.md in step with any change to the rules.
 
 ## Setup (once)
 
@@ -13,6 +13,7 @@ This repo makes faceless "I Simulated 100 Days of X" videos. The parts: an agent
 
 ```
 python sim/engine.py --days 100 --out runs/ep1          # hours for 100 days; test with --days 2 first
+python sim/engine.py --save --out runs/ep1                # pause a running sim; --resume --days 100 --out runs/ep1 continues it
 python sim/cast.py --run runs/ep1                        # optional, then re-run engine with --cast runs/ep1/cast.json
 python sim/director.py --run runs/ep1                    # -> runs/ep1/episode/shots.json
 python make_episode.py --run runs/ep1                    # -> runs/ep1/episode/episode.mp4 (resumable)

@@ -23,10 +23,10 @@ class PopulationMixin:
             if b["kind"] not in ("house", "farmhouse", "apartment", "motel"):
                 continue
             units = sum(1 for rm in b["rooms"] if rm["type"] in ("unit", "motelroom"))
-            n_hh = 1 if not units else (int(units * 0.9 * b.get("floors", 1)) if b["kind"] == "apartment" else max(1, units // 2))
+            n_hh = 1 if not units else (int(units * 0.95 * b.get("floors", 1)) if b["kind"] == "apartment" else max(1, units // 2))
             for _ in range(n_hh):
                 kind = r.choice(["family", "family", "couple", "single", "retirees"] if b["kind"] != "apartment"
-                                else ["single", "single", "couple", "family", "student"])
+                                else ["single", "couple", "couple", "family", "family", "student"])
                 farm = b["kind"] == "farmhouse"
                 if kind == "family" or farm:
                     pa = r.uniform(28, 52)

@@ -959,8 +959,8 @@ class Sim(sound.SoundMixin, county.CountyMixin, traffic.TrafficMixin):
                     if lived:
                         w.fitness[i] = max(1, w.fitness[i] - 3)
                         w.injury[i] = 1.0
-                    else:
-                        w.state[i] = DEAD; w.died_tick[i] = t
+                    else:                                  # died of shock: the body gets up (only the head keeps them down)
+                        w.state[i] = INFECTED; w.turn_at[i] = t + int(r.integers(2, 10)) * TICKS_PER_MIN
                     self.log("amputation", i, site=str(site), by=w.names.get(m, f"#{m}"), medic_skill=int(w.medic[m]),
                              survived=bool(lived))
                     continue
@@ -1375,32 +1375,75 @@ def save_outcomes(sim):
               open(os.path.join(sim.out, "outcomes.json"), "w"))
 
 
+def trim_log(path, t_cut):
+    """Cut a log back to the ticks before t_cut (logs are in tick order; the header line stays)."""
+    if not os.path.exists(path):
+        return
+    import re
+    pat = re.compile(rb'^(\d+),' if path.endswith(".csv") else rb'^\{"tick": (\d+)')
+    with open(path, "r+b") as f:
+        pos = 0
+        for n, line in enumerate(iter(f.readline, b"")):
+            m = pat.match(line)
+            if (m is None and n > 0) or (m and int(m.group(1)) >= t_cut) or not line.endswith(b"\n"):
+                break
+            pos = f.tell()
+        f.seek(pos)
+        f.truncate()
+
+
 if __name__ == "__main__":
-    import shutil, time
+    import glob, shutil, time
     ap = argparse.ArgumentParser()
-    ap.add_argument("--days", type=float, default=30)
+    ap.add_argument("--days", type=float, default=30, help="the day to stop at (also with --resume)")
     ap.add_argument("--seed", type=int, default=7)
     ap.add_argument("--out", default="../runs/run")
     ap.add_argument("--scenario", default=None, help="JSON file overriding SCENARIO knobs")
     ap.add_argument("--cast", default=None, help="cast.json from cast.py (names only; same story)")
+    ap.add_argument("--resume", action="store_true", help="continue the run in --out from its last checkpoint")
+    ap.add_argument("--save", action="store_true", help="ask the run writing to --out to save and stop (continue it with --resume)")
     a = ap.parse_args()
-    use_scenario(a.scenario)
-    for f in ("events.jsonl", "stats.csv", "sounds.jsonl"):
-        p = os.path.join(a.out, f)
-        if os.path.exists(p):
-            os.remove(p)
-    shutil.rmtree(os.path.join(a.out, "checkpoints"), ignore_errors=True)   # stale checkpoints would break replays
-    sim = build(a.seed, a.out, cast=a.cast)
-    print(f"{sim.w.n} people, {sim.w.nB} buildings, {len(sim.w.an_kind)} animals")
+    stop_file = os.path.join(a.out, "SAVE_AND_STOP")
+    if a.save:
+        open(stop_file, "w").close()
+        sys.exit(f"asked the run in {a.out} to save and stop within a sim minute; continue it with --resume --out {a.out}")
+    if os.path.exists(stop_file):
+        os.remove(stop_file)
+    if a.resume:
+        cps = sorted(glob.glob(os.path.join(a.out, "checkpoints", "t*.pkl")))
+        if not cps:
+            sys.exit(f"nothing to resume: no checkpoints in {a.out}")
+        saved = os.path.join(a.out, "scenario.json")
+        use_scenario(a.scenario or (saved if os.path.exists(saved) else None))
+        t_cp = int(os.path.basename(cps[-1])[1:9])
+        for f in ("events.jsonl", "stats.csv", "sounds.jsonl"):
+            trim_log(os.path.join(a.out, f), t_cp)       # drop what the stopped run wrote after its last checkpoint
+        sim = Sim(World(a.seed), a.out, None)
+        sim.restore(cps[-1])
+        print(f"resumed {a.out} at day {sim.clock()[0]} {sim.clock()[1]}")
+    else:
+        use_scenario(a.scenario)
+        for f in ("events.jsonl", "stats.csv", "sounds.jsonl"):
+            p = os.path.join(a.out, f)
+            if os.path.exists(p):
+                os.remove(p)
+        shutil.rmtree(os.path.join(a.out, "checkpoints"), ignore_errors=True)   # stale checkpoints would break replays
+        sim = build(a.seed, a.out, cast=a.cast)
+        print(f"{sim.w.n} people, {sim.w.nB} buildings, {len(sim.w.an_kind)} animals")
     end = int(a.days * TICKS_PER_DAY)
     t0 = time.time()
     while sim.t < end:
         if sim.t % (TICKS_PER_MIN * 60) == 0:
             sim.checkpoint()
+        if sim.t % TICKS_PER_MIN == 0 and os.path.exists(stop_file):
+            os.remove(stop_file)
+            break
         sim.step()
         if sim.t % TICKS_PER_DAY == 0:
             c = np.bincount(sim.w.state, minlength=4)
             print(f"day {sim.t // TICKS_PER_DAY}: alive {c[0] + c[1]} zombie {c[2]} dead {c[3]}  ({time.time() - t0:.0f}s)", flush=True)
             save_outcomes(sim)
+    sim.checkpoint()                    # the exact end state: --resume continues (or extends --days) from here
     save_outcomes(sim)
     sim.events.close(); sim.stats.close(); sim.sounds.close()
+    print(f"saved at day {sim.clock()[0]} {sim.clock()[1]}" + ("" if sim.t >= end else f"; continue with --resume --out {a.out}"))

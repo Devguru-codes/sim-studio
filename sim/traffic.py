@@ -18,6 +18,7 @@ KINDS = ["sedan", "suv", "pickup", "minivan", "hatch", "wagon", "coupe", "van", 
 HOME_KINDS = [0, 1, 2, 3, 4, 5, 6]
 SUB = 8                         # positions recorded inside each 2 s tick, so the render can follow corners
 DT = 2.0
+TICKS_PER_MIN = 30
 NB8 = np.array([(1, 0), (-1, 0), (0, 1), (0, -1), (1, 1), (1, -1), (-1, 1), (-1, -1)])
 ROAD_SPEED = {"highway": 22.0, "county": 15.0, "boulevard": 11.0, "main": 9.0, "street": 8.0, "alley": 5.0, "dirt": 6.0}
 
@@ -290,7 +291,9 @@ class TrafficMixin:
                         for i in ahead:
                             w.injury[i] = min(1.0, w.injury[i] + 0.7)
                             if w.v_speed[v] > 7 and r.random() < 0.4:
-                                w.state[i] = DEAD; w.died_tick[i] = t
+                                up = t + int(r.integers(2, 10)) * TICKS_PER_MIN       # killed, not put down: the body gets up
+                                w.turn_at[i] = min(w.turn_at[i], up) if w.state[i] == INFECTED else up
+                                w.state[i] = INFECTED
                         self.log("hit_pedestrian", d if d >= 0 else None, victims=len(ahead), x=float(w.v_pos[v][0]), y=float(w.v_pos[v][1]))
                     else:
                         budget[j] = 0.0

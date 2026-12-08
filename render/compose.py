@@ -3,7 +3,7 @@
 python compose.py --run ../runs/v3 --window ../runs/v3/shots/er --frames ../renders/er --place "Greywater County Hospital"
                   --focus "Dana Reyes" --caption "..." --out er.mp4
 
-Top-left: DAY / clock / place. Top-right: ALIVE / INFECTED / DEAD (live, from stats.csv).
+Top-left: DAY / clock / place. Top-right: ALIVE / INFECTED / PUT DOWN (live, from stats.csv).
 Name tags over every named character in frame, with what they are doing right now.
 Character card (role, state, NERVE / FITNESS / SKILL) for --focus. Captions sit in the phone-safe zone.
 """
@@ -70,7 +70,7 @@ for k, fp in enumerate(frames):
     if a.place:
         d.text((M + 22 * s, M + 76 * s), a.place.upper(), font=font(BOLD, 26 * s), fill=AMBER)
     cw = int(200 * s)
-    vals = (("ALIVE", int(r["human"]), GREEN), ("INFECTED", int(r["infected"]) + int(r["zombie"]), RED), ("DEAD", int(r["dead"]), (170, 170, 170)))
+    vals = (("ALIVE", int(r["human"]), GREEN), ("INFECTED", int(r["infected"]) + int(r["zombie"]), RED), ("PUT DOWN", int(r["dead"]), (170, 170, 170)))
     if "county_alive" in r:                                     # the whole county, under the town numbers
         cl = f"COUNTY  {int(r['human']) + int(r['infected']) + int(r['county_alive']):,} alive  /  40,000"
         d.text((W - M - d.textlength(cl, font=font(BOLD, 22 * s)), M + 112 * s), cl, font=font(BOLD, 22 * s), fill=(200, 205, 210))

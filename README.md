@@ -2,7 +2,7 @@
 
 Makes "I Simulated 100 Days of a Zombie Outbreak" style videos, start to finish, with free and open-source tools only.
 
-- **Simulation** (`sim/`): an agent simulation of the town of Greywater. About 2,600 people, each with a personality, a job, a family, a car and pets, plus a cheaper 40,000-person county model around the town. Uses numpy and scipy. A given seed always gives the same run. It saves an hourly checkpoint, so any minute of the run can be replayed exactly.
+- **Simulation** (`sim/`): an agent simulation of the town of Greywater. About 5,100 people, each with a personality, a job, a family, a car and pets, plus a cheaper 40,000-person county model around the town. Uses numpy and scipy. A given seed always gives the same run. It saves an hourly checkpoint, so any minute of the run can be replayed exactly.
 - **Director** (`sim/director.py`): reads the run's event log and writes a shot list, with a caption and a narration line for each beat.
 - **Renderer** (`render/`): Blender 5.x (Eevee) builds the town procedurally and animates the replayed window. Pillow draws the HUD, Kokoro TTS reads the narration, sound effects are synthesized, and ffmpeg cuts the episode together.
 
@@ -33,6 +33,10 @@ Activate the venv before running anything (`venv\Scripts\activate` on Windows, `
 ```
 # 1. Simulate (writes plan.json, stats.csv, events.jsonl, people*.json, outcomes.json, checkpoints/)
 python sim/engine.py --days 100 --out runs/ep1                 # [--seed 7] [--scenario my_scenario.json]
+#    Pause and continue whenever you like (the run is identical to an unbroken one):
+python sim/engine.py --save --out runs/ep1                      # from another terminal: the run saves and stops within a sim minute
+python sim/engine.py --resume --days 100 --out runs/ep1         # continues from the last save; a raised --days extends a finished run
+#    If the run was killed instead (closed window, crash, reboot), --resume still works: it loses at most one sim hour.
 
 # 2. (optional) Pick the 8 people with the best stories, then re-run the same seed so they get full decision logs
 python sim/cast.py --run runs/ep1                               # -> runs/ep1/cast.json   [--n 8]
