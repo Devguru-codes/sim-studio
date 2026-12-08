@@ -2,7 +2,8 @@
 render it in Blender, overlay the HUD, mix the sound and narration -> cut everything together.
 
 python make_episode.py --run runs/v8 [--res 1280 720] [--fps 24] [--samples 16] [--only 0 3]
-Resumable: finished shots are skipped. Output: <run>/episode/episode.mp4
+Resumable: finished shots are skipped, and an interrupted shot continues from its last rendered frame.
+Output: <run>/episode/episode.mp4
 """
 import argparse, glob, json, math, os, shutil, subprocess, sys
 import numpy as np
@@ -83,6 +84,10 @@ def main():
             continue
         if os.path.exists(final):
             os.remove(final)                                          # this number now holds a different shot
+        started = os.path.join(d, "started.json")                     # frames on disk belong to this shot?
+        if not os.path.exists(started) or open(started).read() != spec:
+            shutil.rmtree(os.path.join(d, "frames"), ignore_errors=True)
+            open(started, "w").write(spec)
         print(f"[{k + 1}/{len(shots)}] {s['type']} {s.get('caption', s.get('title', ''))}", flush=True)
         if s["type"] == "card":
             card(s["title"], s.get("sub", ""), s["seconds"], a.res, final)

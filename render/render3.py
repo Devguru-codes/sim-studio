@@ -56,7 +56,8 @@ if a.size <= 90:
     a.cut = sorted(set(a.cut) | {b["id"] for b in plan["buildings"] if b["kind"] not in ("bunker", "compound", "restroom")
                                  and abs(b["x"] + b["w"] / 2 - a.center[0]) < reach + b["w"] / 2
                                  and abs(b["y"] + b["h"] / 2 - a.center[1]) < reach + b["h"] / 2})
-damage = {"day": int(t0 * DT // 86400) + 1, "breached": set(), "barricaded": set(), "blood": [], "broken_panes": set()}
+SLEEP = 12                                          # engine.ACTIONS.index("sleep")
+damage = {"day": int(t0 * DT // 86400) + 1, "heli_gone": False, "breached": set(), "barricaded": set(), "blood": [], "broken_panes": set()}
 ev_path = os.path.join(a.run, "events.jsonl")
 if os.path.exists(ev_path):
     for line in open(ev_path):
@@ -71,6 +72,8 @@ if os.path.exists(ev_path):
             damage["broken_panes"].add(tuple(e["pane"]))
         elif e["kind"] == "barricaded" and "bid" in e:
             damage["barricaded"].add(e["bid"])
+        elif e["kind"] in ("helicopter", "airlift"):
+            damage["heli_gone"] = True                       # it has flown: the pad stays empty
         elif e["kind"] in ("bitten", "mauled", "killed_zombie", "turned", "amputation") and "x" in e:
             damage["blood"].append((e["x"], e["y"]))
 # Things that happen during this shot are animated, not baked in.
@@ -85,6 +88,8 @@ if os.path.exists(ev_path):
             break
         if e["kind"] == "breach" and "bid" in e:
             breach_in.setdefault(e["bid"], e["tick"])
+        elif e["kind"] == "airlift":
+            damage["heli_gone"] = False                      # it's back on the pad for the airlift
         elif e["kind"] == "window_broken":
             damage["anim_panes"].setdefault(tuple(e["pane"]), e["tick"])
 damage["sim_cars"] = "v_sub" in win.files
@@ -92,6 +97,7 @@ for i in np.flatnonzero(st[0] == 3):                 # every body on the ground 
     damage["blood"].append((float(xy[0, i, 0]), float(xy[0, i, 1])))
 town = assets.Town(plan, coll, seed=plan["seed"], cut=a.cut, focus=tuple(a.center), radius=radius, far=radius * 3, damage=damage)
 town_objs = town.build()
+beds = np.array(getattr(town, "beds", []), np.float32).reshape(-1, 3)     # (x, y, top) of every bed in the shot
 M = town.M
 # Cutaway bunkers are underground: punch a hole through the ground so the camera can look in.
 for b in plan["buildings"]:
@@ -107,7 +113,12 @@ for b in plan["buildings"]:
         cutter.hide_render = True
         cutter.display_type = "WIRE"
         for o in town_objs:
-            if o.type == "MESH" and ("grass" in o.name or "plain" in o.name):
+            if o.type != "MESH":
+                continue
+            bb = [o.matrix_world @ mathutils.Vector(c) for c in o.bound_box]
+            lo_, hi_ = [min(v[k] for v in bb) for k in range(3)], [max(v[k] for v in bb) for k in range(3)]
+            over = lo_[0] < b["x"] + b["w"] and hi_[0] > b["x"] and lo_[1] < b["y"] + b["h"] and hi_[1] > b["y"]
+            if over and -0.5 < hi_[2] < 0.6 and hi_[2] - lo_[2] < 0.8:      # any thin ground over the pit: lawn, yard, path
                 mod = o.modifiers.new("pit", "BOOLEAN")
                 mod.operation = "DIFFERENCE"
                 mod.solver = "FAST" if "FAST" in [i.identifier for i in mod.bl_rna.properties["solver"].enum_items] else mod.solver
@@ -204,7 +215,7 @@ cars = AM.Cars(town, win, focus_pts, vis_r) if damage["sim_cars"] else None
 doors = AM.Doors(town, plan, xy, st, a.center, vis_r, breach_in, damage["breached"], t0)
 glass = AM.Glass(town, town.anim_panes)
 flashes = AM.Flashes(coll, a.run, t0, t_end, a.center, vis_r)
-falls = AM.Falls(st, objs)
+falls = AM.Falls(st, objs, win["down"] if "down" in win.files else None)
 
 # ---------------- world, light, render settings
 for eng in ("BLENDER_EEVEE_NEXT", "BLENDER_EEVEE"):
@@ -367,6 +378,8 @@ pr = np.random.default_rng(3)
 heading = np.pi + pr.uniform(-0.9, 0.9, n)          # people standing still face roughly toward the camera
 phase = pr.uniform(0, 6.28, n)
 prev_mesh = [None] * n
+done_ = sorted(int(os.path.basename(q)[2:7]) for q in __import__("glob").glob(os.path.join(a.out, "f_*.png")))
+resume_from = done_[-1] if done_ else 0                 # the newest frame may be half-written: render it again
 for f in range(frames):
     tf = min(f * ticks_per_frame, len(xy) - 1.001)
     k0 = int(tf); u = tf - k0
@@ -395,6 +408,16 @@ for f in range(frames):
     cam_d.ortho_scale = a.size * (1 + (a.push - 1) * (prog * prog * (3 - 2 * prog)))
     cam.location = mathutils.Vector((cx, cy, 0)) - view * 300
     lunging = AM.lunging(p, s, list(objs))
+    # Sleepers lie in the nearest free bed within 4 m (else on the floor where they are).
+    in_bed = {}
+    if len(beds):
+        taken = np.zeros(len(beds), bool)
+        for i in sorted(objs):
+            if s[i] <= 1 and act[k0, i] == SLEEP and not upper[i]:
+                d_ = np.hypot(beds[:, 0] - p[i, 0], beds[:, 1] - p[i, 1]) + taken * 1e9
+                j = int(d_.argmin())
+                if d_[j] < 4.0:
+                    taken[j] = True; in_bed[i] = beds[j]
     night_now = not (6.5 <= hour < 19.5)
     if cars:
         cars.update(k0, u, night_now)
@@ -425,6 +448,14 @@ for f in range(frames):
         elif z:
             hunch = 40 if lunging[i] else 22                                                   # reaching for someone
             o.rotation_euler = (math.radians(hunch), math.sin(phase[i] * 0.5) * 0.2, heading[i])      # hunched, lurching
+        elif act[k0, i] == SLEEP and not walking:                       # asleep: lying in a bed, head to the headboard
+            if i in in_bed:
+                bx_, by_, bz_ = in_bed[i]
+                o.location = (float(bx_), float(by_) - 0.85, floorz[cxi, cyi] + float(bz_))
+                o.rotation_euler = (math.radians(-90), 0, 0)
+            else:
+                o.rotation_euler = (math.radians(-90), 0, heading[i])
+                o.location.z = floorz[cxi, cyi] + 0.12
         else:
             lean = min(0.25, spd[i] * 0.05) if walking else 0.0
             o.rotation_euler = (lean + lean0[i], math.sin(phase[i]) * 0.04 if walking else 0.0, heading[i])
@@ -458,6 +489,8 @@ for f in range(frames):
             fb.append([round(v.x, 4), round(1 - v.y, 4), int((here & (s <= 1)).sum()), int((here & (s == 2)).sum()), int(view_fl[b_])])
     flabels[f] = fb
     sc.render.filepath = os.path.join(a.out, f"f_{f:05d}.png")
+    if f < resume_from:
+        continue                                     # rendered before an interruption: pick up where it stopped
     bpy.ops.render.render(write_still=True)
 json.dump({"tags": tags, "upstairs": flabels, "t0": t0, "dt": DT, "speed": a.speed, "fps": a.fps}, open(os.path.join(a.out, "tags.json"), "w"))
 print(f"rendered {frames} frames to {a.out}")

@@ -261,10 +261,13 @@ class Flashes:
 class Falls:
     """When someone dies they fall; when the infected turn they collapse, lie still, then get up."""
 
-    def __init__(self, st, objs):
-        self.t3, self.tr = {}, {}
+    def __init__(self, st, objs, down=None):
+        self.t3, self.tr, self.td = {}, {}, {}
         for i in objs:
             col = st[:, i]
+            if down is not None and down[:, i].any():                       # mauled: falls, lies there until it rises
+                dn = down[:, i]
+                self.td[i] = -100 if dn[0] else int(np.flatnonzero(dn[1:] & ~dn[:-1])[0]) + 1
             ch = np.flatnonzero((col[1:] == 3) & (col[:-1] != 3))
             if len(ch):
                 self.t3[i] = int(ch[0]) + 1
@@ -278,8 +281,13 @@ class Falls:
             x = (tf - (self.t3[i] - 0.5)) / max(1e-6, 0.45 * tps)
             if 0 <= x < 1:
                 return -90.0 * ease_in(x)
+        if i in self.td and tf >= self.td[i] - 0.5 and (i not in self.tr or tf < self.tr[i] - 0.5):
+            x = (tf - (self.td[i] - 0.5)) / max(1e-6, 0.45 * tps)
+            return -90.0 * ease_in(x)
         if i in self.tr:
             x = (tf - (self.tr[i] - 0.5)) / max(1e-6, tps)             # in video seconds
+            if i in self.td and x < 1.0:
+                return -90.0                                           # already down: no second collapse
             if 0 <= x < 0.35:
                 return -90.0 * ease_in(x / 0.35)
             if 0.35 <= x < 1.0:

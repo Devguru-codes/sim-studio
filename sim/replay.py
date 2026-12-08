@@ -50,14 +50,16 @@ v_head = np.zeros((T + 1, M), np.float32)
 v_alarm = np.zeros((T + 1, M), bool)
 lit = np.zeros((T + 1, w.nB), bool)                 # lit windows and the grid, so the render's nights match the sim
 power = np.zeros(T + 1, bool)
+down = np.zeros((T + 1, w.n), bool)                 # mauled: on the ground until they rise
 for k in range(T + 1):
     xy[k], st[k], act[k], fl[k] = w.pos, w.state, w.action, w.floor
     an_xy[k], an_alive[k] = w.an_pos, w.an_alive
     v_st[k], v_head[k], v_alarm[k] = w.v_state, w.v_head, w.v_alarm
     lit[k], power[k] = w.lit, sim.t < w.t_power
+    down[k] = (w.state == engine.INFECTED) & (w.bite_site == "mauled")
     sim.step()
     v_sub[k] = w.v_sub
 np.savez_compressed(os.path.join(a.out, "window.npz"), xy=xy, st=st, act=act, fl=fl, t0=t_start,
                     dt=engine.DT, an_xy=an_xy, an_alive=an_alive, an_kind=w.an_kind, an_breed=w.an_breed,
-                    v_sub=v_sub, v_st=v_st, v_head=v_head, v_alarm=v_alarm, v_kind=w.v_kind, v_color=w.v_color, nerve=w.nerve, fitness=w.fitness, skill=w.skill, age=w.age, lit=lit, power=power)
+                    v_sub=v_sub, v_st=v_st, v_head=v_head, v_alarm=v_alarm, v_kind=w.v_kind, v_color=w.v_color, nerve=w.nerve, fitness=w.fitness, skill=w.skill, age=w.age, lit=lit, power=power, down=down)
 print(f"recorded {T + 1} ticks ({a.minutes} min) from checkpoint {os.path.basename(cp)} -> {a.out}")

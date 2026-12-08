@@ -183,7 +183,8 @@ class RuralMixin:
         B.cyl(x, y, 0.09, 6.6, 0.02, m("#7d7a70", "concrete"), 28)
         for (sx, sy, w_, h_) in ((-1.4, 0, 0.7, 5.0), (1.4, 0, 0.7, 5.0), (0, 0, 2.8, 0.7)):
             B.box(x + sx, y + sy, 0.1, w_, h_, 0.02, m("#f2f2f0", rough=0.5), bevel=0)
-        self.helicopter(x, y)
+        if not getattr(self, "damage", {}).get("heli_gone"):
+            self.helicopter(x, y)
 
     def helicopter(self, x, y):
         m, B = self.m, self.B

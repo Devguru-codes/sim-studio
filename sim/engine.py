@@ -184,7 +184,21 @@ class World(population.PopulationMixin):
             room = max(b["rooms"], key=lambda r: r["w"] * r["h"])
             self.anchor.append((room["x"] + room["w"] // 2, room["y"] + room["h"] // 2))
             rects.append((room["x"] + 0.6, room["y"] + 0.6, room["w"] - 1.2, room["h"] - 1.2))
-        self.room_rect = np.array(rects, np.float32)             # the main room: where people inside spread out
+        self.room_rect = np.array(rects, np.float32)             # the main room (often the corridor)
+        # The rooms people actually stay in (units, wards, bunks, offices; not corridors), each with the gap in
+        # its wall they walk through: a household sleeps in its own flat, a soldier on his bunk.
+        rr, rd, self.room_off, self.room_n = [], [], np.zeros(self.nB, np.int64), np.zeros(self.nB, np.int64)
+        for b in B:
+            rooms = [r for r in b["rooms"] if r["type"] not in ("corridor", "bath")] or b["rooms"]
+            self.room_off[b["id"]], self.room_n[b["id"]] = len(rr), len(rooms)
+            for r in rooms:
+                rr.append((r["x"] + 0.6, r["y"] + 0.6, max(0.2, r["w"] - 1.2), max(0.2, r["h"] - 1.2)))
+                ring = [(x, y) for x in range(r["x"] - 1, r["x"] + r["w"] + 1) for y in (r["y"] - 1, r["y"] + r["h"])] +                        [(x, y) for y in range(r["y"], r["y"] + r["h"]) for x in (r["x"] - 1, r["x"] + r["w"])]
+                gaps = [(x, y) for x, y in ring if 0 <= x < self.Wd and 0 <= y < self.Hd and not self.walls[x, y]
+                        and self.inside[x, y] == b["id"]]
+                rd.append((gaps[0][0] + 0.5, gaps[0][1] + 0.5) if gaps else (r["x"] + r["w"] / 2, r["y"] + r["h"] / 2))
+        self.spot_rect, self.spot_door = np.array(rr, np.float32), np.array(rd, np.float32)
+        self.is_house = np.array([k in ("house", "farmhouse") for k in self.kind])
         # Extra nav targets: the two bridges' east ends (evacuation) and centres (blockades).
         br = self.plan["bridges"]
         self.bridge_mid = [(b["x"] + b["w"] // 2, b["y"] + b["h"] // 2) for b in br]
@@ -1206,13 +1220,18 @@ class Sim(sound.SoundMixin, county.CountyMixin, traffic.TrafficMixin, supplies.S
             to_spot = np.zeros(len(hi), bool)
             if settle.any():
                 k_ = np.flatnonzero(settle)
-                ii, rr = hi[k_], w.room_rect[tgt[k_]]
+                ii, tb = hi[k_], tgt[k_]
+                key = np.where((tb == w.home[ii]) & ~w.is_house[tb], w.household[ii], ii)          # a household shares its flat; in a house they spread
+                rid = w.room_off[tb] + key % np.maximum(1, w.room_n[tb])
+                rr = w.spot_rect[rid]
                 spot = rr[:, :2] + rr[:, 2:] * np.stack([(ii * 0.6180339) % 1, (ii * 0.4142136 + 0.5) % 1], 1)
-                to = spot - w.pos[ii]
+                inroom = np.all((w.pos[ii] >= rr[:, :2] - 0.6) & (w.pos[ii] <= rr[:, :2] + rr[:, 2:] + 0.6), axis=1)
+                via = np.linalg.norm(w.spot_door[rid] - w.pos[ii], axis=1) < 0.7          # in the doorway: go on in
+                to = np.where((inroom | via)[:, None], spot, w.spot_door[rid]) - w.pos[ii]
                 far = np.linalg.norm(to, axis=1) > 1.0
                 go[k_[far]] = to[far]
                 to_spot[k_[far]] = True
-            calm = stay & ((zd > 25) if len(zi) else np.ones(len(hi), bool)) & (w.state[hi] == HUMAN) & (w.in_car[hi] < 0)
+            calm = stay & ~to_spot & ((zd > 25) if len(zi) else np.ones(len(hi), bool)) & (w.state[hi] == HUMAN) & (w.in_car[hi] < 0)
             norm = np.linalg.norm(go, axis=1, keepdims=True) + 1e-6
             go = go / norm
             base = np.clip(1.45 - np.maximum(0, w.years[hi] - 50) * 0.012 - (w.years[hi] < 8) * 0.4, 0.55, 1.45)

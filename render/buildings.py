@@ -516,6 +516,9 @@ class BuildingsMixin:
         sx_, sy_ = F.p(tlx, F.d * 0.55 - td / 2 - 0.2)
         B.box(sx_, sy_, height + tf * H1 - 1.6, tw * 0.8, 0.2, 1.2, teal, bevel=0.02)
         self.text((b.get("name") or "HOSPITAL").upper(), sx_, sy_ - (0.12 if F.rot == 0 else -0.12), height + tf * H1 - 1.4, 0.75, "#ffffff", rz=F.rot, emit=1.5)
+        cxx, cxy = F.p(tlx - tw * 0.5 + 2.2, F.d * 0.55 - td / 2 - 0.25)                # the red cross on the tower
+        B.box(cxx, cxy, height + tf * H1 - 3.6, 3.0, 0.2, 3.0, m("#ffffff", rough=0.4, emit=0.4), bevel=0.05)
+        self.red_cross(cxx, cxy - (0.12 if F.rot == 0 else -0.12), height + tf * H1 - 3.4, 2.4, rz=F.rot)
         rz_ = height + tf * H1
         hx, hy = F.p(tlx, F.d * 0.55)
         B.box(hx, hy, rz_, tw + 0.3, td + 0.3, 0.3, m("#55595e", "concrete"), bevel=0.02)
@@ -524,6 +527,8 @@ class BuildingsMixin:
         B.cyl(hx, hy, rz_ + 0.37, min(tw, td) * 0.35, 0.03, m("#3c4146", "concrete"), 24)
         for (sx, sy, w_, h_) in ((-1.2, 0, 0.6, 4.2), (1.2, 0, 0.6, 4.2), (0, 0, 2.4, 0.6)):
             B.box(hx + sx, hy + sy, rz_ + 0.4, w_, h_, 0.02, m("#ffffff", rough=0.5), bevel=0)
+        bxr, byr = F.p(F.w * 0.2, F.d * 0.5)                                          # a cross on the low roof, seen from above
+        self.red_cross(bxr, byr, height + 0.27, 6.0, flat=True)
         for k in range(6):                                                         # helipad edge lights
             a = k / 6 * 6.283
             B.box(hx + math.cos(a) * min(tw, td) * 0.42, hy + math.sin(a) * min(tw, td) * 0.42, rz_ + 0.38, 0.2, 0.2, 0.1,
@@ -553,6 +558,25 @@ class BuildingsMixin:
         rx_, ry_ = F.p(ex, -8.05)
         B.box(rx_, ry_, 4.25, 8.0, 0.2, 0.75, m("#c8201e", rough=0.4), bevel=0.02)
         self.text("EMERGENCY", rx_, ry_ - (0.12 if F.rot == 0 else -0.12), 4.38, 0.55, "#ffffff", rz=F.rot, emit=3.0)
+        cr_x, cr_y = F.p(ex - 4.9, -8.2)                                             # red cross beside the sign
+        B.box(cr_x, cr_y, 4.15, 1.0, 0.15, 1.0, m("#ffffff", rough=0.4, emit=0.5), bevel=0.02)
+        self.red_cross(cr_x, cr_y - (0.1 if F.rot == 0 else -0.1), 4.25, 0.8, rz=F.rot)
+        # Basement parking: a ramp down beside the building, a barrier arm and the P sign.
+        px0 = F.w * 0.85
+        for k in range(6):
+            rx2, ry2 = F.p(px0, -3.0 - k * 1.0)
+            B.box(rx2, ry2, -0.02 - k * 0.05, 5.0, 1.02, 0.05, m("#3f4245", "asphalt"), bevel=0)
+        hx2, hy2 = F.p(px0, -2.2)
+        B.box(hx2, hy2, 0.0, 5.6, 0.5, 2.6, m("#b9bec2", "concrete"), bevel=0.02)            # the portal over the way down
+        B.box(hx2, hy2 - (0.26 if F.rot == 0 else -0.26), 0.0, 4.6, 0.04, 2.2, m("#0b0c0d", rough=0.9), bevel=0)
+        self.text("PARKING", hx2, hy2 - (0.3 if F.rot == 0 else -0.3), 2.0, 0.34, "#ffffff", rz=F.rot, emit=0.4)
+        bx3, by3 = F.p(px0 + 2.0, -7.0)
+        B.box(bx3, by3, 0.0, 0.3, 0.3, 1.0, m("#c8201e", rough=0.4), bevel=0.02)
+        B.box(bx3 - 1.4 if F.rot == 0 else bx3 + 1.4, by3, 0.95, 2.8, 0.08, 0.08, m("#f2f2f2", rough=0.4), bevel=0)   # barrier arm
+        ps_x, ps_y = F.p(px0 - 3.4, -7.5)
+        B.cyl(ps_x, ps_y, 0.0, 0.05, 2.6, m("#9aa3a8", metal=0.7), 6)
+        B.box(ps_x, ps_y, 2.6, 0.9, 0.08, 0.9, m("#1f5fbf", rough=0.4, emit=0.3), bevel=0.02)
+        self.text("P", ps_x, ps_y - (0.06 if F.rot == 0 else -0.06), 2.72, 0.7, "#ffffff", rz=F.rot, emit=0.6)
         for k in range(3):
             ax_, ay_ = F.p(ex - 3.5 + k * 3.5, -4.5)
             self.vehicle(ax_, ay_, math.pi / 2 if F.rot == 0 else -math.pi / 2, "ambulance")

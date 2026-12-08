@@ -817,6 +817,7 @@ class TownBase:
             bx, by = cx, y + h - 1.1
             B.box(bx, by, 0.06, 1.7, 2.1, 0.35, wood)                             # frame
             B.box(bx, by, 0.41, 1.6, 2.0, 0.2, m("#efece6", rough=0.9))           # mattress
+            self.beds = getattr(self, "beds", []) + [(bx - 0.4, by, 0.68), (bx + 0.4, by, 0.68)]   # two sides of a double
             B.box(bx, by - 0.3, 0.6, 1.62, 1.4, 0.07, m(R.choice(PAL["cloth"]), rough=0.95))   # blanket
             B.box(bx - 0.4, by + 0.75, 0.6, 0.6, 0.35, 0.14, m("#ffffff", rough=0.95))
             B.box(bx + 0.4, by + 0.75, 0.6, 0.6, 0.35, 0.14, m("#ffffff", rough=0.95))
@@ -864,6 +865,7 @@ class TownBase:
                 B.box(bx, y + h - 1.2, 0.06, 0.95, 2.0, 0.6, m("#f6f6f6", rough=0.6))
                 B.box(bx, y + h - 1.2, 0.66, 0.9, 1.4, 0.06, m("#9cc3d5", rough=0.9))
                 B.box(bx, y + h - 0.2, 0.06, 0.95, 0.06, 1.0, m("#a9b3b8", metal=0.6))
+                self.beds = getattr(self, "beds", []) + [(bx, y + h - 1.2, 0.72)]      # where sleepers lie
                 B.cyl(bx + 0.6, y + h - 0.3, 0.06, 0.03, 1.8, m("#b8bec2", metal=0.7), 6)
             B.box(cx, y + 0.5, 0.06, 1.5, 0.6, 0.9, m("#7fb3c8", rough=0.5))
         elif kind == "classroom":
@@ -883,6 +885,85 @@ class TownBase:
                     B.box(cx + side * w * 0.22, y + 2 + k * 1.3, 0.06, w * 0.35, 0.45, 0.45, wood)
                     B.box(cx + side * w * 0.22, y + 2 + k * 1.3 + 0.22, 0.06, w * 0.35, 0.08, 0.9, wood)
             B.box(cx, y + h - 1.2, 0.06, 2.2, 1.0, 1.0, m("#e8e1cf", rough=0.5))
+
+    def red_cross(self, x, y, z, size, rz=0.0, flat=False):
+        """The red cross: on a wall (upright) or painted on a floor/roof (flat)."""
+        red, arm = self.m("#d0021b", rough=0.4, emit=0.6), size / 3
+        if flat:
+            self.B.box(x, y, z, size, arm, 0.03, red, rz=rz, bevel=0)
+            self.B.box(x, y, z, arm, size, 0.03, red, rz=rz, bevel=0)
+        else:
+            dx, dy = math.cos(rz), math.sin(rz)
+            self.B.box(x, y, z + arm, size * abs(dx) + 0.12 * abs(dy), size * abs(dy) + 0.12 * abs(dx), arm, red, bevel=0.01)
+            self.B.box(x, y, z, arm * abs(dx) + 0.12 * abs(dy), arm * abs(dy) + 0.12 * abs(dx), size, red, bevel=0.01)
+
+    def building_core(self, b):
+        """What a cutaway of a bigger building needs to read as one: stairs and lifts at the corridor's far end,
+        and the kind's own fittings (a hospital reception and waiting area, mailboxes, lockers, a map table)."""
+        B, m, R = self.B, self.m, self.R
+        cor = next((r for r in b["rooms"] if r["type"] == "corridor"), None)
+        if cor is None:
+            return
+        horiz = cor["w"] >= cor["h"]
+        fd = b["doors"][0] if b["doors"] else {"x": cor["x"], "y": cor["y"]}
+        # Far end from the front door: stairs + lift shafts there; fittings near the door.
+        along = (lambda t: (cor["x"] + t, cor["y"] + cor["h"] / 2)) if horiz else (lambda t: (cor["x"] + cor["w"] / 2, cor["y"] + t))
+        L = cor["w"] if horiz else cor["h"]
+        near_start = abs((fd["x"] if horiz else fd["y"]) - (cor["x"] if horiz else cor["y"])) < L / 2
+        end = (lambda d: L - d) if near_start else (lambda d: d)
+        width = cor["h"] if horiz else cor["w"]
+        steel, dark = m("#9aa3a8", metal=0.8, rough=0.25), m("#1d2124", rough=0.5)
+        if int(b.get("floors", 1)) > 1 and L > 10:
+            # Stairs: a flight of steps climbing along the corridor, with a rail.
+            for k in range(9):
+                sx, sy = along(end(1.2 + k * 0.28))
+                B.box(sx, sy, 0.0, (0.3 if horiz else width * 0.45), (width * 0.45 if horiz else 0.3), 0.18 * (k + 1),
+                      m("#b9b4aa", "concrete"), bevel=0.01)
+            rx_, ry_ = along(end(2.3))
+            off = width * 0.25
+            B.box(rx_ + (0 if horiz else off), ry_ + (off if horiz else 0), 0.9, (2.6 if horiz else 0.05), (0.05 if horiz else 2.6), 0.05, steel, bevel=0)
+            # Lifts: two steel doors in a frame, call button, floor display.
+            for j in range(2 if L > 16 else 1):
+                lx, ly = along(end(4.6 + j * 1.6))
+                wall_off = width / 2 - 0.12
+                px, py = (lx, ly - wall_off) if horiz else (lx - wall_off, ly)
+                B.box(px, py, 0.0, (1.4 if horiz else 0.2), (0.2 if horiz else 1.4), 2.3, m("#c8ccd0", "concrete"), bevel=0.01)
+                B.box(px, py, 0.0, (1.0 if horiz else 0.22), (0.22 if horiz else 1.0), 2.1, steel, bevel=0)
+                B.box(px, py, 0.0, (0.03 if horiz else 0.24), (0.24 if horiz else 0.03), 2.1, dark, bevel=0)      # the gap
+                B.box(px + (0.85 if horiz else 0), py + (0 if horiz else 0.85), 1.1, 0.12, 0.12, 0.18, m("#f2c14e", emit=1.0), bevel=0.01)
+            tx, ty = along(end(4.6))
+            self.text("LIFT", tx, ty - (width / 2 - 0.3) if horiz else ty, 2.45, 0.3, "#2b2f33", rz=0 if horiz else math.pi / 2)
+        kind = b["kind"]
+        dx_, dy_ = along(L - 3.0 if not near_start else 3.0)
+        if kind == "hospital":
+            # Reception by the entrance: a long desk with screens, a waiting area, and the cross on the floor.
+            desk, top = m("#2f7f8a", rough=0.4), m("#f4f4f2", rough=0.3)
+            B.box(dx_, dy_, 0.0, (3.2 if horiz else 0.7), (0.7 if horiz else 3.2), 1.05, desk, bevel=0.03)
+            B.box(dx_, dy_, 1.05, (3.4 if horiz else 0.85), (0.85 if horiz else 3.4), 0.06, top, bevel=0.01)
+            for k in (-0.9, 0.9):
+                B.box(dx_ + (k if horiz else 0), dy_ + (0 if horiz else k), 1.11, 0.45, 0.06, 0.32, m("#151515", rough=0.2), bevel=0)
+            self.text("RECEPTION", dx_, dy_ + (0.4 if horiz else 0), 1.35, 0.28, "#ffffff", rz=0 if horiz else math.pi / 2, emit=0.6)
+            for k in range(6):                                              # waiting chairs
+                wx, wy = along(L - 6.0 - k * 0.6 if not near_start else 6.0 + k * 0.6)
+                o = width / 2 - 0.5
+                B.box(wx, wy + (o if horiz else 0), 0.0, 0.5, 0.5, 0.45, m("#3d6f8a", rough=0.6), bevel=0.02)
+                B.box(wx, wy + (o + 0.22 if horiz else 0), 0.0, 0.5, 0.06, 0.9, m("#3d6f8a", rough=0.6), bevel=0.01)
+            cx_, cy_ = along(L / 2)
+            self.red_cross(cx_, cy_, 0.07, min(2.0, width * 0.6), flat=True)
+        elif kind == "apartment":
+            for k in range(8):                                              # the residents' mailboxes
+                B.box(dx_ + (k * 0.32 - 1.1 if horiz else 0), dy_ + (width / 2 - 0.15 if horiz else 0), 1.0,
+                      0.3, 0.2, 0.4, m("#8a8f94", metal=0.6, rough=0.35), bevel=0.01)
+        elif kind == "barracks":
+            for k in range(int(L / 1.2)):                                   # lockers down the aisle
+                lx, ly = along(1.0 + k * 1.2)
+                B.box(lx, ly + (width / 2 - 0.3 if horiz else 0), 0.0, 0.55, 0.5, 1.9, m("#5a6b3a", metal=0.4, rough=0.5), bevel=0.01)
+        elif kind == "hq":
+            mx, my = along(L / 2)                                           # ops table with the county map
+            B.box(mx, my, 0.0, 2.4, 1.4, 0.85, m("#5a4632", "planks"), bevel=0.02)
+            B.box(mx, my, 0.85, 2.3, 1.3, 0.02, m("#c9c09a", rough=0.8), bevel=0)
+            B.cyl(mx + 1.6, my, 0.0, 0.03, 2.4, m("#c0c4c8", metal=0.8), 6)
+            B.box(mx + 1.9, my, 1.8, 0.6, 0.02, 0.4, m("#2a3d7a", rough=0.8), bevel=0)
 
     def interior(self, b, F):
         wall_paint = self.m(self.R.choice(PAL["wallpaint"]), rough=0.9)
@@ -905,6 +986,7 @@ class TownBase:
                     self.B.box((s0 + s1) / 2, p["y0"] + 0.5, 0.0, s1 - s0, 0.14, 1.15, wall_paint, bevel=0.01)
                 else:
                     self.B.box(p["x0"] + 0.5, (s0 + s1) / 2, 0.0, 0.14, s1 - s0, 1.15, wall_paint, bevel=0.01)
+        self.building_core(b)
 
     # ---------- houses
     def walls_z(self, F, z0, height, ext, intr, cut_h=None, doors=()):

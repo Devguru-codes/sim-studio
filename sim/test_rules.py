@@ -34,6 +34,12 @@ def events(sim):
 
 
 w, sim = fresh()
+# Every room people settle in has a way in: an open cell of its own building, right at the room.
+for k, ((rx, ry, rw, rh), (dx, dy)) in enumerate(zip(w.spot_rect, w.spot_door)):
+    cx, cy = int(dx), int(dy)
+    assert not w.walls[cx, cy] and w.inside[cx, cy] >= 0, f"room {k}: its door is in a wall or outside"
+    gap = max(rx - 0.6 - dx, dx - (rx + rw + 0.6), ry - 0.6 - dy, dy - (ry + rh + 0.6), 0)
+    assert gap <= 1.5, f"room {k}: its door is {gap:.1f} m from the room"
 live = ~w.reserve
 jobs = [w.kind[b] for b in w.work[live & (w.work >= 0) & (w.prof != "soldier")]]
 assert not set(jobs) & {"bunker", "coop", *engine.MILITARY}, "civilians work in a bunker, a hen house or on the base"
