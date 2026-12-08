@@ -781,6 +781,15 @@ class TownBase:
         self.B.box(x + w / 2, y + h / 2, 0.0, w, h, 0.06, mat, bevel=0)
 
     def furnish(self, room, kind, rot):
+        if kind == "unit":                                    # a flat: living room in one half, bedroom in the other
+            a, b = dict(room), dict(room)
+            k, n = ("x", "w") if room["w"] >= room["h"] else ("y", "h")
+            a[n] = b[n] = room[n] / 2
+            b[k] = room[k] + room[n] / 2
+            self.furnish(a, "living", rot)
+            self.furnish(b, "bedroom", rot)
+            return
+        kind = {"motelroom": "bedroom", "bunks": "ward"}.get(kind, kind)
         B, R, m = self.B, self.R, self.m
         x, y, w, h = room["x"] + 0.4, room["y"] + 0.4, room["w"] - 0.8, room["h"] - 0.8
         if w < 1.2 or h < 1.2:

@@ -50,6 +50,12 @@ coll = sc.collection
 
 # ---------------- town
 radius = a.radius or max(60.0, a.size * 1.6)
+# See inside: in a close shot every building in view is a cutaway (roof off, walls at waist height). Wide shots keep roofs.
+if a.size <= 90:
+    reach = a.size * 0.9
+    a.cut = sorted(set(a.cut) | {b["id"] for b in plan["buildings"] if b["kind"] not in ("bunker", "compound", "restroom")
+                                 and abs(b["x"] + b["w"] / 2 - a.center[0]) < reach + b["w"] / 2
+                                 and abs(b["y"] + b["h"] / 2 - a.center[1]) < reach + b["h"] / 2})
 damage = {"day": int(t0 * DT // 86400) + 1, "breached": set(), "barricaded": set(), "blood": [], "broken_panes": set()}
 ev_path = os.path.join(a.run, "events.jsonl")
 if os.path.exists(ev_path):
@@ -260,17 +266,17 @@ for (x, y, z) in near_lamps:
 
 # Warm interior lights in cutaway rooms (on at dusk/night), like lamps seen through a dollhouse.
 room_lights = []
-for b in plan["buildings"]:
-    if b["id"] in a.cut:
-        zf = 0.35 if b["kind"] in ("house", "farmhouse") else (-2.8 if b["kind"] == "bunker" else 0.0)
-        for rm in b["rooms"]:
-            ld = bpy.data.lights.new("room", "POINT")
-            ld.color = (1.0, 0.8, 0.55) if b["kind"] in ("house", "farmhouse", "diner", "bar") else (0.9, 0.95, 1.0)
-            ld.shadow_soft_size = 0.6
-            lo = bpy.data.objects.new("room", ld)
-            lo.location = (rm["x"] + rm["w"] / 2, rm["y"] + rm["h"] / 2, zf + 2.2)
-            coll.objects.link(lo)
-            room_lights.append((ld, rm["w"] * rm["h"]))
+rooms = [(b, rm) for b in plan["buildings"] if b["id"] in a.cut for rm in b["rooms"]]
+rooms.sort(key=lambda br: math.hypot(br[1]["x"] + br[1]["w"] / 2 - a.center[0], br[1]["y"] + br[1]["h"] / 2 - a.center[1]))
+for b, rm in rooms[:48]:                                             # nearest rooms only: Eevee slows down with many lights
+    zf = 0.35 if b["kind"] in ("house", "farmhouse") else (-2.8 if b["kind"] == "bunker" else 0.0)
+    ld = bpy.data.lights.new("room", "POINT")
+    ld.color = (1.0, 0.8, 0.55) if b["kind"] in ("house", "farmhouse", "diner", "bar") else (0.9, 0.95, 1.0)
+    ld.shadow_soft_size = 0.6
+    lo = bpy.data.objects.new("room", ld)
+    lo.location = (rm["x"] + rm["w"] / 2, rm["y"] + rm["h"] / 2, zf + 2.2)
+    coll.objects.link(lo)
+    room_lights.append((ld, rm["w"] * rm["h"]))
 
 
 def set_time(hour):
@@ -332,8 +338,24 @@ for b in plan["buildings"]:
         floorz[b["x"]:b["x"] + b["w"], b["y"]:b["y"] + b["h"]] = 0.35
     if b["kind"] == "bunker":                                       # underground: only visible in a cutaway
         floorz[b["x"]:b["x"] + b["w"], b["y"]:b["y"] + b["h"]] = -2.8
+# A cutaway shows the ground floor. People upstairs are hidden there and counted on a label over the building.
+fl = win["fl"] if "fl" in win.files else np.zeros_like(st)
+bgrid = np.full((plan["w"], plan["h"]), -1, np.int32)
+for b in plan["buildings"]:
+    bgrid[b["x"]:b["x"] + b["w"], b["y"]:b["y"] + b["h"]] = b["id"]
+B_ = {b["id"]: b for b in plan["buildings"]}
+upstairs_b = np.zeros(max(B_) + 1, bool)
+for b in plan["buildings"]:                                          # same rule as the sim's floors (houses are one storey)
+    upstairs_b[b["id"]] = b["id"] in a.cut and b["kind"] not in ("house", "farmhouse") and int(b.get("floors", 1)) > 1
 frames = 1 if a.still else int(a.seconds * a.fps)
-tags = {}
+# Which storey a cutaway shows: the one a named character is on at the start of the shot, else the ground floor.
+view_fl = np.zeros(len(upstairs_b), np.int8)
+p0 = np.clip(xy[0].astype(int), 0, [plan["w"] - 1, plan["h"] - 1])
+for i in sorted(names, key=lambda i: names[i] != a.follow):        # the followed character wins
+    b0 = bgrid[p0[i, 0], p0[i, 1]] if i < n else -1
+    if b0 >= 0 and upstairs_b[b0] and st[0, i] < 4 and not view_fl[b0]:
+        view_fl[b0] = fl[0, i]
+tags, flabels = {}, {}
 cx, cy = a.center
 pr = np.random.default_rng(3)
 heading = np.pi + pr.uniform(-0.9, 0.9, n)          # people standing still face roughly toward the camera
@@ -344,6 +366,9 @@ for f in range(frames):
     k0 = int(tf); u = tf - k0
     p = xy[k0] * (1 - u) + xy[k0 + 1] * u
     s = st[k0 + 1] if u > 0.5 else st[k0]
+    pc = np.clip(p.astype(int), 0, [plan["w"] - 1, plan["h"] - 1])
+    bid_now = bgrid[pc[:, 0], pc[:, 1]]
+    upper = (fl[k0] != view_fl[np.maximum(bid_now, 0)]) & (bid_now >= 0) & upstairs_b[np.maximum(bid_now, 0)]   # on another floor
     step = xy[min(k0 + 1, len(xy) - 1)] - xy[k0]
     spd = np.linalg.norm(step, axis=1) / DT
     mv = spd > 0.15
@@ -371,8 +396,8 @@ for f in range(frames):
     glass.update(t0 + tf, a.speed)
     flashes.update(t0 + tf, ticks_per_frame)
     for i, o in objs.items():
-        o.hide_render = bool(s[i] == 4)                                   # not in Greywater (yet)
-        if s[i] == 4:
+        o.hide_render = bool(s[i] == 4 or upper[i])                       # not in Greywater (yet), or upstairs
+        if s[i] == 4 or upper[i]:
             continue
         z = s[i] == 2
         set_look(i, z or s[i] == 3)
@@ -408,16 +433,25 @@ for f in range(frames):
     for i, ro in rings.items():
         ro.location = (float(p[i, 0]), float(p[i, 1]), objs[i].location.z + 0.04 if s[i] < 3 else objs[i].location.z - 0.15)
         ro.material_slots[0].material = ring_dead if s[i] >= 2 else ring_live
+        ro.hide_render = bool(upper[i] or s[i] == 4)
     bpy.context.view_layer.update()
     fr = {}
     for i, nm in names.items():
-        if i >= n:
+        if i >= n or upper[i]:
             continue
         v = world_to_camera_view(sc, cam, mathutils.Vector((float(p[i, 0]), float(p[i, 1]), 2.1)))
         if 0 <= v.x <= 1 and 0 <= v.y <= 1:
             fr[nm] = [round(v.x, 4), round(1 - v.y, 4), int(s[i]), int(act[k0, i])]
     tags[f] = fr
+    fb = []
+    for b_ in sorted(set(np.unique(bid_now[upper]).tolist()) | set(np.flatnonzero(view_fl).tolist())):
+        here = upper & (bid_now == b_)
+        bb = B_[int(b_)]
+        v = world_to_camera_view(sc, cam, mathutils.Vector((bb["x"] + bb["w"] / 2, bb["y"] + bb["h"] / 2, 3.0)))
+        if 0 <= v.x <= 1 and 0 <= v.y <= 1:
+            fb.append([round(v.x, 4), round(1 - v.y, 4), int((here & (s <= 1)).sum()), int((here & (s == 2)).sum()), int(view_fl[b_])])
+    flabels[f] = fb
     sc.render.filepath = os.path.join(a.out, f"f_{f:05d}.png")
     bpy.ops.render.render(write_still=True)
-json.dump({"tags": tags, "t0": t0, "dt": DT, "speed": a.speed, "fps": a.fps}, open(os.path.join(a.out, "tags.json"), "w"))
+json.dump({"tags": tags, "upstairs": flabels, "t0": t0, "dt": DT, "speed": a.speed, "fps": a.fps}, open(os.path.join(a.out, "tags.json"), "w"))
 print(f"rendered {frames} frames to {a.out}")

@@ -28,6 +28,7 @@ VERB = {"routine": "", "flee": "RUNNING", "shelter": "SEEKING SHELTER", "barrica
         "frozen": "FROZEN", "block_bridge": "HOLDING THE BRIDGE", "sleep": "ASLEEP"}
 meta = json.load(open(os.path.join(a.frames, "tags.json")))
 tags, t0, dt, speed, fps = meta["tags"], meta["t0"], meta["dt"], meta["speed"], meta["fps"]
+upstairs = meta.get("upstairs", {})
 rows = list(csv.DictReader(open(os.path.join(a.run, "stats.csv"))))
 ticks = [int(r["tick"]) for r in rows]
 people = json.load(open(os.path.join(a.run, "people.json")))
@@ -78,6 +79,16 @@ for k, fp in enumerate(frames):
         d.rounded_rectangle([x, M, x + cw, M + 104 * s], int(8 * s), fill=PANEL)
         d.text((x + 18 * s, M + 12 * s), lab, font=font(BOLD, 22 * s), fill=colr)
         d.text((x + 18 * s, M + 40 * s), f"{val:,}", font=font(BOLD, 50 * s), fill=INK)
+    for u, v, alive, dead, shown in upstairs.get(str(k), []):      # which floor the cutaway shows, and who is on the others
+        others = "  ".join(t for t in (f"{alive} ALIVE" if alive else "", f"{dead} TURNED" if dead else "") if t)
+        if v * H < M + 150 * s:                                  # would sit on the clock or the counters
+            continue
+        txt = "  ·  ".join(t for t in ((f"FLOOR {shown + 1}" if shown else ""), (("OTHER FLOORS  " if shown else "UPSTAIRS  ") + others if others else "")) if t)
+        fu = font(BOLD, 20 * s)
+        tw = d.textlength(txt, font=fu)
+        bx, by = u * W - tw / 2 - 10 * s, v * H - 16 * s
+        d.rounded_rectangle([bx, by, bx + tw + 20 * s, by + 32 * s], int(6 * s), fill=PANEL, outline=(RED if dead else (150, 160, 170)) + (255,), width=max(1, int(2 * s)))
+        d.text((bx + 10 * s, by + 4 * s), txt, font=fu, fill=RED if dead else INK)
     for name, (u, v, st, act) in tags.get(str(k), {}).items():
         px, py = u * W, v * H
         lab, colr = STATE[st]
