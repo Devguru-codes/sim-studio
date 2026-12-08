@@ -163,8 +163,19 @@ class SuppliesMixin:
         # Drinking. Taps (and wells with power) are free; otherwise the building's stock, rationed when low.
         boiling = w.boiling
         boiling[:] = False
+        # Carriers drink from their own jugs first, wherever they are.
+        cw = hi[w.carry_water[hi] > 0]
+        carrying = np.zeros(w.n, bool); carrying[cw] = True
+        if len(cw):
+            sip = np.minimum(w.carry_water[cw], S["drink_l"] / 24)
+            w.carry_raw[cw] *= 1 - sip / w.carry_water[cw]
+            w.carry_water[cw] -= sip
+            w.thirst[cw] = np.maximum(0, w.thirst[cw] + (1 - sip / (S["drink_l"] / 24)) / 24 - sip / (S["drink_l"] / 24) * 2 / 24)
         for b in np.unique(hb):
             ppl = hi[hb == b]
+            ppl = ppl[~carrying[ppl]]
+            if not len(ppl):
+                continue
             if b < 0:
                 if not self.taps_on():
                     w.thirst[ppl] += 1 / 24              # out in the open with nothing to drink

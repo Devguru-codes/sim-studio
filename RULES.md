@@ -124,6 +124,9 @@ This is why the hospital falls on the first night. After 48 hours, people can le
 - They go for the loudest recent sound. A louder new sound pulls them off an old goal.
 - At night, lit windows pull them from 50 m away.
 - **Herding:** idle dead follow a neighbour that is going somewhere, which is how hordes form.
+- **Crowds:** bodies push apart from everyone within 0.6 m, including the idle dead. A body pressed
+  against a wall still gets pushed aside, and the dead slow to a shuffle (20%) with 5 or more others
+  within 0.6 m, so a horde queues at a door instead of packing to dozens a square metre.
 - No tools and no doorknobs, so a closed door stops them until they break it. They can't swim.
 - They never tire and never sleep.
 
@@ -150,7 +153,7 @@ This is why the hospital falls on the first night. After 48 hours, people can le
 - **Barricading:** people inside pile furniture and boards against the door, adding hit points up to
   6× the door's strength. While 6 or more zombies are pushing, barricading works at only 30% efficiency.
 - **Retaking a building:** once every door is shut again, the front door is back to full strength and
-  no window is broken, the building no longer counts as broken into.
+  no window is broken, the building no longer counts as broken into (logged as `retaken`).
 - People open doors as they pass. People in a panic leave them open.
 
 ## The living: how people decide
@@ -326,7 +329,7 @@ The numbers are in `SCENARIO["supplies"]` and the code is in [sim/supplies.py](s
   neighbour's water heater.
 - **Carrying it home:** food and water from a supply run, the river or a shop reach the house only
   when the carrier does; die on the way and it's lost. Anyone carrying heads straight home (only
-  fleeing, fighting or freezing interrupts them).
+  fleeing, fighting or freezing interrupts them). Thirsty carriers drink from their own jugs first.
 - **The river:** when no building nearby has water, the capable go to the river with jugs, 20 L a
   trip, to one of 8 spots on the banks.
   - River water must be boiled. If anyone in the building has skill 4 or more, or medic skill 5 or

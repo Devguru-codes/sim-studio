@@ -65,6 +65,8 @@ if os.path.exists(ev_path):
             break
         if e["kind"] == "breach" and "bid" in e:
             damage["breached"].add(e["bid"])
+        elif e["kind"] == "retaken":
+            damage["breached"].discard(e["bid"])
         elif e["kind"] == "window_broken":
             damage["broken_panes"].add(tuple(e["pane"]))
         elif e["kind"] == "barricaded" and "bid" in e:
@@ -276,11 +278,14 @@ for b, rm in rooms[:48]:                                             # nearest r
     lo = bpy.data.objects.new("room", ld)
     lo.location = (rm["x"] + rm["w"] / 2, rm["y"] + rm["h"] / 2, zf + 2.2)
     coll.objects.link(lo)
-    room_lights.append((ld, rm["w"] * rm["h"]))
+    room_lights.append((ld, rm["w"] * rm["h"], b["id"]))
 
 
-def set_time(hour):
-    """Sun path, sky, window glow, streetlights from the simulation clock."""
+def set_time(hour, k=0):
+    """Sun path, sky, window glow, streetlights from the simulation clock; after the blackout only the
+    buildings the sim lit (generators, fires) glow."""
+    grid = bool(win["power"][k]) if "power" in win.files else True
+    lit_b = win["lit"][k] if "lit" in win.files else None
     day = max(0.0, math.sin((hour - 6) / 12 * math.pi))
     elev = max(-8.0, 46 * math.sin((hour - 6) / 12 * math.pi))       # low sun: long shadows all day
     az = math.radians(90 + (hour - 6) / 12 * 180)                     # east -> south -> west
@@ -298,21 +303,21 @@ def set_time(hour):
     moon_fill.energy = 0.0 if not night else 0.55                    # a readable blue moonlight: night must not be black
     moon_fill.color = (0.55, 0.65, 1.0)
     sc.view_settings.exposure = 0.0 if day > 0.3 else 0.7 * (1 - day / 0.3)   # lift the dark hours
-    glow = 0.0 if day > 0.3 else 12.0 * (1 - day / 0.3)
+    glow = 0.0 if day > 0.3 or not grid else 12.0 * (1 - day / 0.3)
     for mt in town.window_mats:
         b = mt.node_tree.nodes["Principled BSDF"]
         b.inputs["Emission Color"].default_value = (1.0, 0.78, 0.45, 1)
         b.inputs["Emission Strength"].default_value = glow
     for mt in town.lamp_mats:
         mt.node_tree.nodes["Principled BSDF"].inputs["Emission Color"].default_value = (1.0, 0.85, 0.6, 1)
-        mt.node_tree.nodes["Principled BSDF"].inputs["Emission Strength"].default_value = 8.0 if night else 0.0
+        mt.node_tree.nodes["Principled BSDF"].inputs["Emission Strength"].default_value = 8.0 if night and grid else 0.0
     for ld in lamps:
-        ld.energy = 1500 if night else 0.0
+        ld.energy = 1500 if night and grid else 0.0
     ZEYE.node_tree.nodes["Principled BSDF"].inputs["Emission Color"].default_value = (1.0, 0.15, 0.1, 1)
     ZEYE.node_tree.nodes["Principled BSDF"].inputs["Emission Strength"].default_value = 6.0 if night else 0.0
-    for k, (ld, area) in enumerate(room_lights):
-        on = (k * 7919) % 10 < 6                                         # ~60% of rooms have a light on
-        ld.energy = (40 + area * 7) * (1.0 if day < 0.3 else 0.15) * (1.0 if on else 0.05)
+    for j, (ld, area, bid) in enumerate(room_lights):
+        on = bool(lit_b[bid]) if lit_b is not None else (j * 7919) % 10 < 6   # the sim's lit rooms (old windows: ~60%)
+        ld.energy = (40 + area * 7) * (1.0 if day < 0.3 else 0.15) * (1.0 if on else 0.05) if (on or grid) else 0.0
 
 
 # ---------------- camera
@@ -376,7 +381,7 @@ for f in range(frames):
     heading[mv] = np.arctan2(step[mv, 1], step[mv, 0]) - math.pi / 2
     phase += spd * (a.speed / a.fps) * 4.5
     hour = ((t0 + tf) * DT / 3600) % 24
-    set_time(hour)
+    set_time(hour, k0)
     # Camera: fixed / slow drift, or follow a character with smoothing; optional push-in.
     if follow is not None:
         tx, ty = float(p[follow, 0]), float(p[follow, 1])

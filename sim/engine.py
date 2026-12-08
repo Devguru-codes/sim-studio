@@ -1253,6 +1253,10 @@ class Sim(sound.SoundMixin, county.CountyMixin, traffic.TrafficMixin, supplies.S
                 go = np.where(see[:, None], w.pos[hi[hk]] - w.pos[zi], go)
                 spd = np.where(see, np.where(hd < 3, SC["zombie_speed"]["lunge"], SC["zombie_speed"]["chase"]), spd)
             spd = np.where(w.busy_until[zi] >= t, 0.0, spd)                           # feeding
+            # A crowd can't walk into itself: with 5+ bodies within 0.6 m the dead shuffle and queue (real
+            # crowds top out near 6-8 a square metre; without this a horde at a door packed to 60+).
+            packed = np.isfinite(self._trees[3].query(w.pos[zi], k=6, distance_upper_bound=0.6)[0]).sum(1) - 1 >= 5
+            spd = np.where(packed, spd * 0.2, spd)
             age_days = (t - w.turned_tick[zi]) * DT / 86400
             spd = spd * np.maximum(SC["rot_floor"], 1 - age_days / SC["rot_days"])     # they rot
             go = go / (np.linalg.norm(go, axis=1, keepdims=True) + 1e-6)
@@ -1271,20 +1275,24 @@ class Sim(sound.SoundMixin, county.CountyMixin, traffic.TrafficMixin, supplies.S
         moving = np.concatenate([hi_m, zi_m])
         w.vel[moving] = w.vel[moving] * 0.4 + desired[moving] * speed[moving, None] * 0.6
         new = w.pos[moving] + w.vel[moving] * DT
-        # Bodies push apart.
-        tree = cKDTree(new)
-        pairs = tree.query_pairs(0.6, output_type="ndarray")
+        # Bodies push apart -- against everyone, including the idle dead who skip this tick (else the
+        # walking dead step into them and a horde packs to dozens a square metre). Only movers move.
+        body = np.zeros(w.n, bool); body[hi] = True; body[zi] = True; body[moving] = False
+        still = np.flatnonzero(body & (w.in_car < 0))
+        allp = np.concatenate([new, w.pos[still]])
+        pairs = cKDTree(allp).query_pairs(0.6, output_type="ndarray")
         if len(pairs):                              # a horde packs ~100k touching pairs: keep this lean
             a_, b_ = pairs[:, 0], pairs[:, 1]
-            xs, ys = new[:, 0], new[:, 1]
+            xs, ys = allp[:, 0], allp[:, 1]
             dx, dy = xs[a_] - xs[b_], ys[a_] - ys[b_]
             dist = np.sqrt(dx * dx + dy * dy) + np.float32(1e-6)
             f_ = (np.float32(0.6) - dist) * np.float32(0.5) / dist
             dx *= f_; dy *= f_
             ab = np.concatenate([a_, b_])                   # bincount: ~4x faster than np.add.at
-            new[:, 0] += np.bincount(ab, np.concatenate([dx, -dx]), len(new)).astype(np.float32)
-            new[:, 1] += np.bincount(ab, np.concatenate([dy, -dy]), len(new)).astype(np.float32)
+            new[:, 0] += np.bincount(ab, np.concatenate([dx, -dx]), len(allp))[:len(new)].astype(np.float32)
+            new[:, 1] += np.bincount(ab, np.concatenate([dy, -dy]), len(allp))[:len(new)].astype(np.float32)
         new = np.clip(new, 0.01, [w.Wd - 0.01, w.Hd - 0.01])
+        sep = w.pos[moving] + (new - w.pos[moving] - w.vel[moving] * DT)        # the push alone, for bodies pressed to a wall
         # Walls, water (dead only), closed doors (dead only) and bunker doors (outsiders).
         # Every cell along the step is checked, not just the landing cell: a lunge (3 m) or sprint (10 m)
         # per 2 s tick would otherwise step clean over a 1 m wall or a shut door.
@@ -1296,7 +1304,7 @@ class Sim(sound.SoundMixin, county.CountyMixin, traffic.TrafficMixin, supplies.S
         opened = np.full(len(moving), -1)          # last ordinary door each living person walked through
         hit = np.full(len(moving), -1)             # flat cell where each body's full move first hit a barrier
         walls_f, water_f, door_f = w.walls.ravel(), w.water.ravel(), w.door_id.ravel()
-        for ci, cand in enumerate((new, np.c_[new[:, 0], old[:, 1]], np.c_[old[:, 0], new[:, 1]])):   # full move, else slide
+        for ci, cand in enumerate((new, np.c_[new[:, 0], old[:, 1]], np.c_[old[:, 0], new[:, 1]], sep)):   # full move, slide, else just make room
             todo = np.flatnonzero(~done)
             if not len(todo):
                 break
@@ -1411,6 +1419,7 @@ class Sim(sound.SoundMixin, county.CountyMixin, traffic.TrafficMixin, supplies.S
                     w.door_hp[k] = min(w.door_max[k] * (SC["barricade_max_x"] * skill_mult / 1.0), w.door_hp[k] + gain)
                     if w.breached[b] and w.door_hp[k] >= w.door_max[k] and (w.door_hp[np.asarray(w.door_bld) == b] > 0).all()                             and (w.win_hp[np.asarray(w.win_bld) == b] > 0).all():                # broken glass can't be fixed
                         w.breached[b] = False                        # retaken: every door shut and the front boarded
+                        self.log("retaken", bid=int(b), building=w.plan["buildings"][b]["name"] or w.kind[b], workers=workers)
                     if before < w.door_max[k] * 2 <= w.door_hp[k] and (w.kind[b] != "house" or any(int(i) in w.names for i in bar[bb == b])):
                         who = [int(i) for i in bar[bb == b] if i in w.names]
                         self.log("barricaded", bid=int(b), building=w.plan["buildings"][b]["name"] or w.kind[b],

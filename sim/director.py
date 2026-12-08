@@ -25,6 +25,8 @@ BEATS = {
     "reached_base": (8, False, "The gate", "{who} makes it across the county to the gate of Camp Greywater. The Guard lets {pron_obj} in."),
     "airlift": (11, False, "One helicopter", "Day {day}, noon. One helicopter, and {people} seats. Children first, then the hurt. {left_behind} people watch it leave."),
     "broadcast_last": (7, False, "Static", "Day {day}. The broadcast is a recording now, the same eleven words on a loop. Help is coming. Nobody believes it."),
+    "quarantine_put_down": (9, True, "Quarantine", "The bite was found at the gate. When {who} turns, the Guard is already waiting."),
+    "retaken": (8, True, "Taken back", "{building}: the dead are out, the door is boarded again. Someone lives here now."),
     "helicopter": (6, False, "Camp Greywater", "A Guard helicopter lifts off from Camp Greywater. Its rotors are the loudest thing in the county."),
     "bridge_blocked": (7, False, "The bridge", "The bridge is blocked. Nothing crosses the river now without someone deciding it can."),
     "breach": (9, True, "Breach", "The door of {building} gives way. {inside} people are inside."),
