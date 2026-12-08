@@ -68,13 +68,14 @@ def main():
     run = os.path.abspath(a.run)
     ep = os.path.join(run, "episode")
     shots = json.load(open(os.path.join(ep, "shots.json")))["shots"]
+    code = json.load(open(os.path.join(run, "scenario.json"))).get("code_version")    # a re-run on new code re-renders
     import audio
     parts = []
     for k, s in enumerate(shots):
         d = os.path.join(ep, f"s{k:02d}")
         os.makedirs(d, exist_ok=True)
         final, spec_path = os.path.join(d, "final.mp4"), os.path.join(d, "shot.json")
-        spec = json.dumps({**s, "res": a.res, "fps": a.fps, "samples": a.samples}, sort_keys=True)
+        spec = json.dumps({**s, "res": a.res, "fps": a.fps, "samples": a.samples, "code": code}, sort_keys=True)
         done = lambda final=final, spec_path=spec_path, spec=spec: (os.path.exists(final) and os.path.exists(spec_path)
                                                                       and open(spec_path).read() == spec)
         parts.append((final, done))

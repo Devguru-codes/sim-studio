@@ -124,7 +124,8 @@ class PopulationMixin:
         self.gun[self.home == hosp] = False
         self.ammo[self.home == hosp] = 0
         # Work/school: school-age kids to school, workers to their workplace, retirees and toddlers stay home.
-        civic = [i for i, k in enumerate(self.kind) if k not in ("house", "farmhouse", "barn", "apartment", "restroom", "motel")]
+        civic = [i for i, k in enumerate(self.kind) if k not in ("house", "farmhouse", "barn", "apartment", "restroom", "motel",
+                                                                  "bunker", "coop", "compound", "hq", "barracks", "armory", "motorpool")]   # private, animals, the base
         school = self.kind.index("school")
         place = {"teacher": school, "nurse": hosp, "doctor": hosp, "police": pol}
         for k_, nm in (("fire", "firefighter"), ("bar", "bartender"), ("diner", "chef"), ("store", "clerk"), ("hardware", "mechanic")):

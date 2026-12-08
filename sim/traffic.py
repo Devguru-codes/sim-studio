@@ -243,19 +243,18 @@ class TrafficMixin:
         solid = np.flatnonzero((w.v_state == DRIVING) | (w.v_state == ABANDONED) | (w.v_state == CRASHED))
         vt = cKDTree(w.v_pos[solid])
         gap = np.full(len(drv), 60.0)
-        for j, v in enumerate(drv):
-            for k in vt.query_ball_point(w.v_pos[v], 30.0):
-                u = solid[k]
-                if u == v:
-                    continue
-                rel = w.v_pos[u] - w.v_pos[v]
-                along = rel @ hd[j]
-                lat = abs(rel[0] * hd[j][1] - rel[1] * hd[j][0])
-                if along <= 0 or lat > 2.4:
-                    continue
-                if w.v_state[u] == DRIVING and math.cos(w.v_head[u] - w.v_head[v]) < -0.3:
-                    continue                                    # oncoming, other lane
-                gap[j] = min(gap[j], along)
+        for j, (v, nb) in enumerate(zip(drv, vt.query_ball_point(w.v_pos[drv], 30.0))):     # one batched lookup
+            u = solid[np.asarray(nb, np.int64)]
+            u = u[u != v]
+            if not len(u):
+                continue
+            rel = w.v_pos[u] - w.v_pos[v]
+            along = rel @ hd[j]
+            lat = np.abs(rel[:, 0] * hd[j][1] - rel[:, 1] * hd[j][0])
+            oncoming = (w.v_state[u] == DRIVING) & (np.cos(w.v_head[u] - w.v_head[v]) < -0.3)   # other lane
+            ahead = (along > 0) & (lat <= 2.4) & ~oncoming
+            if ahead.any():
+                gap[j] = min(gap[j], float(along[ahead].min()))
         zt = self._trees[3]
         ht = self._trees[1]
         budget = np.zeros(len(drv))
@@ -300,33 +299,43 @@ class TrafficMixin:
             for g, (gx, gy) in zip(w.gate_ids, w.bridge_mid):
                 if w.door_hp[g] >= 150 and np.hypot(w.v_pos[v][0] - gx, w.v_pos[v][1] - gy) < 14 + w.v_speed[v] * DT:
                     budget[j] = min(budget[j], max(0.0, np.hypot(w.v_pos[v][0] - gx, w.v_pos[v][1] - gy) - 8))
-        # Move along the road field in 1 m steps, recording the path.
+        # Move along the road field in 1 m steps, recording the path: every car steps at once.
+        F = w.road_field.f
+        goal = w.v_goal[drv]
+        P = w.v_pos[drv].astype(np.float64)
+        P0 = P.copy()
+        left = budget.astype(np.float64)
+        act = left > 1e-3
+        hist, app = [], []
+        while act.any():
+            a = np.flatnonzero(act)
+            c = P[a].astype(int)
+            nb = c[:, None, :] + NB8[None]
+            ok = (nb[..., 0] >= 0) & (nb[..., 0] < w.Wd) & (nb[..., 1] >= 0) & (nb[..., 1] < Hd)
+            flat = np.clip(nb[..., 0], 0, w.Wd - 1) * Hd + np.clip(nb[..., 1], 0, Hd - 1)
+            fv = np.where(ok, F[goal[a][:, None], flat].astype(np.int64), 1 << 20)       # off-map neighbours never win
+            k = fv.argmin(1)
+            here = F[goal[a], c[:, 0] * Hd + c[:, 1]].astype(np.int64)
+            go = fv[np.arange(len(a)), k] < here
+            act[a[~go]] = False
+            a, k, nb = a[go], k[go], nb[go]
+            tgt = nb[np.arange(len(a)), k] + 0.5
+            d = tgt - P[a]
+            dist = np.hypot(d[:, 0], d[:, 1])
+            tiny = dist < 1e-6                                  # on the cell centre already: snap, no step
+            P[a[tiny]] = tgt[tiny]
+            a, d, dist = a[~tiny], d[~tiny], dist[~tiny]
+            stepl = np.minimum(np.minimum(left[a], dist), 1.0)
+            P[a] += d / dist[:, None] * stepl[:, None]
+            left[a] -= stepl
+            moved_now = np.zeros(len(drv), bool); moved_now[a] = True
+            hist.append(P.copy()); app.append(moved_now)
+            act &= left > 1e-3
+        hist = np.array(hist).reshape(-1, len(drv), 2); app = np.array(app, bool).reshape(-1, len(drv))
         for j, v in enumerate(drv):
-            f = w.road_field.f[w.v_goal[v]]
-            p = w.v_pos[v].astype(np.float64)
-            path = [p.copy()]
-            left = budget[j]
-            while left > 1e-3:
-                c = p.astype(int)
-                nb = c + NB8
-                ok = (nb[:, 0] >= 0) & (nb[:, 0] < w.Wd) & (nb[:, 1] >= 0) & (nb[:, 1] < Hd)
-                nb = nb[ok]
-                fv = f[nb[:, 0] * Hd + nb[:, 1]]
-                here = f[c[0] * Hd + c[1]]
-                k = int(np.argmin(fv))
-                if fv[k] >= here:
-                    break
-                tgt = nb[k] + 0.5
-                d = tgt - p
-                dist = float(np.hypot(*d))
-                stepl = min(left, dist, 1.0)
-                if dist < 1e-6:
-                    p = tgt.astype(np.float64)
-                    continue
-                p = p + d / dist * stepl
-                left -= stepl
-                path.append(p.copy())
-            path = np.array(path)
+            f = F[goal[j]]
+            p = P[j]
+            path = np.vstack([P0[j:j + 1], hist[app[:, j], j]])
             moved = float(np.hypot(*(path[-1] - path[0])))
             if len(path) > 1:
                 seg = np.hypot(*np.diff(path, axis=0).T)
@@ -431,7 +440,8 @@ class TrafficMixin:
         if len(riders):
             for d in getattr(self, "county", {}).values():
                 if d["entry"] == exits_of(w.plan)[name]:
-                    d["S"] += len(riders)
+                    bitten = int((w.state[riders] == INFECTED).sum())
+                    d["S"] += len(riders) - bitten; d["I"] += bitten          # a hidden bite drives out with them
             named = [w.names[int(i)] for i in riders if int(i) in w.names]
             self.log("left_town", int(riders[0]), people=int(len(riders)), road=name, named=named)
             w.state[riders] = ABSENT

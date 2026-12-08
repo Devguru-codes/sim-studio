@@ -326,6 +326,14 @@ class Sim(sound.SoundMixin, county.CountyMixin, traffic.TrafficMixin, supplies.S
             self.flags.add(key)
             self.log(kind, **kw)
 
+    def living(self):
+        """The living and the bitten, less mauled bodies lying where they fell until they rise."""
+        w = self.w
+        alive = w.state <= INFECTED
+        inf = np.flatnonzero(w.state == INFECTED)                  # few: string checks only for them
+        alive[inf[w.bite_site[inf] == "mauled"]] = False
+        return alive
+
     def nudge(self, i, to):
         """Put body i at `to` unless the way there crosses a wall (shoves, knock-asides, stepping out of a car)."""
         w = self.w
@@ -515,7 +523,7 @@ class Sim(sound.SoundMixin, county.CountyMixin, traffic.TrafficMixin, supplies.S
         day_f = t / TICKS_PER_DAY
         hour = (t * DT / 3600) % 24
         night = hour < 6 or hour >= 20
-        H_ = (w.state <= INFECTED) & (w.bite_site != "mauled")    # a mauled body lies where it fell until it rises
+        H_ = self.living()    # a mauled body lies where it fell until it rises
         Z_ = (w.state == ZOMBIE) & ~w.restrained              # a restrained corpse is tied up in a back room
         hi, zi = np.flatnonzero(H_), np.flatnonzero(Z_)
 
@@ -559,7 +567,7 @@ class Sim(sound.SoundMixin, county.CountyMixin, traffic.TrafficMixin, supplies.S
         w.turned_tick[turning] = t
         w.died_tick[turning] = t
         if len(turning):
-            H_ = (w.state <= INFECTED) & (w.bite_site != "mauled"); Z_ = (w.state == ZOMBIE) & ~w.restrained
+            H_ = self.living(); Z_ = (w.state == ZOMBIE) & ~w.restrained
             hi, zi = np.flatnonzero(H_), np.flatnonzero(Z_)
 
         # 2) Perception.
@@ -603,7 +611,8 @@ class Sim(sound.SoundMixin, county.CountyMixin, traffic.TrafficMixin, supplies.S
                 up = hi[(rate > 0) & (w.aware[hi] == 0) & (r.random(len(hi)) < rate)]
                 w.aware[up] = 1
                 w.fear[hi] = np.clip(w.fear[hi] + felt * 0.03 * (w.aware[hi] > 0), 0, 1)
-                named_mask = np.fromiter((int(i) in w.names for i in hi), bool, len(hi)) if w.names else np.zeros(len(hi), bool)
+                nm = np.zeros(w.n, bool); nm[list(w.names)] = True
+                named_mask = nm[hi]
                 for j in np.flatnonzero((felt > 0.25) & named_mask):
                     i = hi[j]
                     k = int(np.argmax(np.where(ex[j] > 0, alarm * ex[j], -1)))
@@ -636,7 +645,8 @@ class Sim(sound.SoundMixin, county.CountyMixin, traffic.TrafficMixin, supplies.S
         # 5) Fear.
         if len(hi):
             threat = np.where(vis, np.clip(1 - zd / sight_h, 0, 1), 0)
-            nearby_h = ht.query_ball_point(w.pos[hi], 6.0, return_length=True) - 1 if ht is not None else 0
+            # Company within 6 m, counted to 6 (all fear uses): the 7 nearest, not every body in a packed block.
+            nearby_h = np.isfinite(ht.query(w.pos[hi], k=7, distance_upper_bound=6.0)[0]).sum(1) - 1 if ht is not None else 0
             safe = (hb >= 0) & ~w.breached[np.maximum(hb, 0)]
             calm = np.where(w.understands[hi], 0.25, 0.1)          # a violent sick man scares less than the dead
             w.fear[hi] += threat * calm + (w.aware[hi] > 0) * 0.002 - 0.01 - safe * 0.01 - np.minimum(nearby_h, 6) * 0.003
@@ -650,7 +660,7 @@ class Sim(sound.SoundMixin, county.CountyMixin, traffic.TrafficMixin, supplies.S
         # 7) Combat and bites.
         if len(zi) and len(hi):
             self.combat(hi, zi, zd, zk, vis, night)
-            H_ = (w.state <= INFECTED) & (w.bite_site != "mauled"); Z_ = (w.state == ZOMBIE) & ~w.restrained
+            H_ = self.living(); Z_ = (w.state == ZOMBIE) & ~w.restrained
             hi2, zi2 = np.flatnonzero(H_), np.flatnonzero(Z_)
             if len(hi2) != len(hi) or len(zi2) != len(zi):      # someone died or was tied up: the lookup must match the lists again
                 self._trees = (hi2, cKDTree(w.pos[hi2]) if len(hi2) else None, zi2, cKDTree(w.pos[zi2]) if len(zi2) else None)
@@ -763,21 +773,22 @@ class Sim(sound.SoundMixin, county.CountyMixin, traffic.TrafficMixin, supplies.S
             self.emit("car_alarm", *w.pos[q], bld=-1)
         # Lit windows at night pull from 50 m.
         if night and w.lit.any():
-            lit_b = np.flatnonzero(w.lit)
-            lx = np.array([w.anchor[b] for b in lit_b], np.float32)
-            d = np.linalg.norm(w.pos[zi, None, :] - lx[None], axis=2)
-            k = d.argmin(1)
-            sel = (d[np.arange(len(zi)), k] < 50) & (w.zgoal_until[zi] < t) & (r.random(len(zi)) < 0.05)
-            w.zgoal[zi[sel]] = lx[k[sel]]
-            w.zgoal_until[zi[sel]] = t + 20 * TICKS_PER_MIN
+            lx = np.asarray(w.anchor, np.float32)[np.flatnonzero(w.lit)]
+            look = np.flatnonzero((w.zgoal_until[zi] < t) & (r.random(len(zi)) < 0.05))     # only the idle few who look up
+            if len(look):
+                d, k = cKDTree(lx).query(w.pos[zi[look]], k=1)
+                sel = zi[look[d < 50]]
+                w.zgoal[sel] = lx[k[d < 50]]
+                w.zgoal_until[sel] = t + 20 * TICKS_PER_MIN
         # Herding: idle dead follow a neighbour that is going somewhere.
         idle = np.flatnonzero(w.zgoal_until[zi] < t)
         if len(idle) and len(zi) > 1:
             zt = self._trees[3]
-            for j in idle[r.random(len(idle)) < 0.1]:
-                nb = zt.query_ball_point(w.pos[zi[j]], 15.0)
-                busy = [k for k in nb if w.zgoal_until[zi[k]] >= t]
-                if busy:
+            js = idle[r.random(len(idle)) < 0.1]
+            for j, nb in zip(js, zt.query_ball_point(w.pos[zi[js]], 15.0, return_sorted=True) if len(js) else ()):
+                nb = np.asarray(nb, np.int64)
+                busy = nb[w.zgoal_until[zi[nb]] >= t]
+                if len(busy):
                     k = busy[int(r.integers(len(busy)))]
                     w.zgoal[zi[j]] = w.zgoal[zi[k]]
                     w.zgoal_until[zi[j]] = w.zgoal_until[zi[k]]
@@ -835,7 +846,7 @@ class Sim(sound.SoundMixin, county.CountyMixin, traffic.TrafficMixin, supplies.S
         U[:, A["flee"]] = np.where(seen & (und | (fear > 0.5) | (dead_inside & und)),
                                    fear * 1.4 + (n_zclose > 2) * 0.4 - gunpower * 0.4 + (dead_inside & und) * SC["flee_dead_inside"], -1)
         armed = gunpower | w.weapon[due] | (w.skill[due] >= 6)
-        fight_ok = seen & armed & (d_z < (25 if True else 0)) & ((d_z < 8) | gunpower) & (n_zclose <= 1 + gunpower * 6 + skill * 3 + w.weapon[due] * 1)
+        fight_ok = seen & armed & (d_z < 25) & ((d_z < 8) | gunpower) & (n_zclose <= 1 + gunpower * 6 + skill * 3 + w.weapon[due] * 1)
         U[:, A["fight"]] = np.where(fight_ok & und, nerve * 0.6 + skill * 0.6 + gunpower * 0.6 - fear * 0.6, -1)
         # Before anyone understands, a staggering bleeding person gets help, not a bullet.
         U[:, A["help"]] = np.where(seen & ~und & (d_z < 20), 0.4 + emp * 0.8 - fear * 0.5, -1)
@@ -882,10 +893,11 @@ class Sim(sound.SoundMixin, county.CountyMixin, traffic.TrafficMixin, supplies.S
         # Followers mostly do what their group leader does.
         choice = U.argmax(1)
         led = w.leader[due] >= 0
+        alive_now = self.living()
         for j in np.flatnonzero(led):
             L = w.leader[due[j]]
             own_best = U[j].max()
-            if w.state[L] <= INFECTED and choice[j] not in (A["flee"], A["fight"], A["frozen"], A["block_bridge"])                     and own_best < 0.9 and w.action[L] != A["block_bridge"] and r.random() < w.trust[due[j]] / 10:
+            if alive_now[L] and choice[j] not in (A["flee"], A["fight"], A["frozen"], A["block_bridge"])                     and own_best < 0.9 and w.action[L] != A["block_bridge"] and r.random() < w.trust[due[j]] / 10:
                 choice[j] = w.action[L]
                 w.target[due[j]] = w.target[L]
         changed = choice != w.action[due]
@@ -992,7 +1004,7 @@ class Sim(sound.SoundMixin, county.CountyMixin, traffic.TrafficMixin, supplies.S
             self._secret = np.array([k in ("bunker", "compound", "armory", "barracks", "hq", "motorpool") for k in w.kind])
         score[self._secret[:, None] & ~home] = -1e9
         day = 7 <= (self.t % TICKS_PER_DAY) / TPH < 19                  # nobody crosses the county in the dark
-        kb = w.knows_base[idx] & day
+        kb = w.knows_base[idx] & (day | (w.target[idx] == self.hq))     # already on the way: keep going
         if kb.any():
             score[self.hq, kb] = SC["base_bonus"] - dist[self.hq, kb] / 400       # 1 km away still beats a weak house
         return score.argmax(0)
@@ -1148,8 +1160,6 @@ class Sim(sound.SoundMixin, county.CountyMixin, traffic.TrafficMixin, supplies.S
             if i in w.names:
                 self.log("bitten", i, site=str(site), turns_in_h=round((w.turn_at[i] - t) * DT / 3600, 1),
                          hides_it=bool(w.hidden_bite[i]))
-            elif w.hidden_bite[i]:
-                pass
 
     # ---- movement
     def move(self, hi, zi, night):
@@ -1264,12 +1274,16 @@ class Sim(sound.SoundMixin, county.CountyMixin, traffic.TrafficMixin, supplies.S
         # Bodies push apart.
         tree = cKDTree(new)
         pairs = tree.query_pairs(0.6, output_type="ndarray")
-        if len(pairs):
-            d = new[pairs[:, 0]] - new[pairs[:, 1]]
-            dist = np.linalg.norm(d, axis=1, keepdims=True) + 1e-6
-            push = d / dist * (0.6 - dist) * 0.5
-            np.add.at(new, pairs[:, 0], push)
-            np.add.at(new, pairs[:, 1], -push)
+        if len(pairs):                              # a horde packs ~100k touching pairs: keep this lean
+            a_, b_ = pairs[:, 0], pairs[:, 1]
+            xs, ys = new[:, 0], new[:, 1]
+            dx, dy = xs[a_] - xs[b_], ys[a_] - ys[b_]
+            dist = np.sqrt(dx * dx + dy * dy) + np.float32(1e-6)
+            f_ = (np.float32(0.6) - dist) * np.float32(0.5) / dist
+            dx *= f_; dy *= f_
+            ab = np.concatenate([a_, b_])                   # bincount: ~4x faster than np.add.at
+            new[:, 0] += np.bincount(ab, np.concatenate([dx, -dx]), len(new)).astype(np.float32)
+            new[:, 1] += np.bincount(ab, np.concatenate([dy, -dy]), len(new)).astype(np.float32)
         new = np.clip(new, 0.01, [w.Wd - 0.01, w.Hd - 0.01])
         # Walls, water (dead only), closed doors (dead only) and bunker doors (outsiders).
         # Every cell along the step is checked, not just the landing cell: a lunge (3 m) or sprint (10 m)
@@ -1283,40 +1297,44 @@ class Sim(sound.SoundMixin, county.CountyMixin, traffic.TrafficMixin, supplies.S
         hit = np.full(len(moving), -1)             # flat cell where each body's full move first hit a barrier
         walls_f, water_f, door_f = w.walls.ravel(), w.water.ravel(), w.door_id.ravel()
         for ci, cand in enumerate((new, np.c_[new[:, 0], old[:, 1]], np.c_[old[:, 0], new[:, 1]])):   # full move, else slide
-            idx = np.flatnonzero(~done)
-            if not len(idx):
+            todo = np.flatnonzero(~done)
+            if not len(todo):
                 break
-            o, step = old[idx], cand[idx] - old[idx]
             # Sample points under 1 m apart on each axis: no 1 m wall band can fall between two of them.
-            k = np.maximum(1, np.ceil(np.abs(step).max(1) / 0.9)).astype(np.int64)
-            K = int(k.max())
-            f = np.minimum(np.arange(1, K + 1)[None, :] / k[:, None], 1.0)          # past its own k, a row repeats the end
-            pts = o[:, None, :] + step[:, None, :] * f[:, :, None]
-            cf = (np.clip(pts[..., 0].astype(np.int64), 0, w.Wd - 1) * w.Hd
-                  + np.clip(pts[..., 1].astype(np.int64), 0, w.Hd - 1))
-            d2 = door_f[cf]
-            dz = np.maximum(d2, 0)
-            zz = is_z[idx][:, None]
-            hp = w.door_hp[dz] > 0
-            cl = (d2 >= 0) & (w.door_open[dz] < t) & hp
-            lo = ~zz & (d2 >= 0) & (w.door_owner[dz] >= 0) & (w.home[moving[idx]][:, None] != w.door_owner[dz]) & hp
-            bad = walls_f[cf] | (zz & (cl | water_f[cf])) | lo
-            anyb = bad.any(1)
-            first = bad.argmax(1)
-            rows = np.arange(len(idx))
-            if ci == 0:
-                hit[idx[anyb]] = cf[anyb, first[anyb]]
-            if t % 30 == 0:
-                for jj in np.flatnonzero(anyb & lo[rows, first])[:3]:
-                    i = moving[idx[jj]]
-                    b_ = w.door_bld[d2[jj, first[jj]]]
-                    self.once(f"refused{i}_{b_}", "refused_entry", who=i, at="a prepper's bunker", note="they banged on the door; it stayed shut")
-            ok = ~anyb
-            thru = ~zz & (d2 >= 0) & (d2 < n_doors)
-            door = np.where(thru.any(1), d2[rows, K - 1 - thru[:, ::-1].argmax(1)], -1)
-            res[idx[ok]] = cand[idx[ok]]
-            opened[idx[ok]] = door[ok]
-            done[idx[ok]] = True
+            k_all = np.maximum(1, np.ceil(np.abs(cand[todo] - old[todo]).max(1) / 0.9)).astype(np.int64)
+            # Short steps and long ones (the few sprinting) apart: one sprinter mustn't pad every row to 12 samples.
+            for idx, k in ((todo[k_all <= 3], k_all[k_all <= 3]), (todo[k_all > 3], k_all[k_all > 3])):
+                if not len(idx):
+                    continue
+                o, step = old[idx], cand[idx] - old[idx]
+                K = int(k.max())
+                f = np.minimum(np.arange(1, K + 1)[None, :] / k[:, None], 1.0)          # past its own k, a row repeats the end
+                pts = o[:, None, :] + step[:, None, :] * f[:, :, None]
+                cf = (np.clip(pts[..., 0].astype(np.int64), 0, w.Wd - 1) * w.Hd
+                      + np.clip(pts[..., 1].astype(np.int64), 0, w.Hd - 1))
+                d2 = door_f[cf]
+                dz = np.maximum(d2, 0)
+                zz = is_z[idx][:, None]
+                hp = w.door_hp[dz] > 0
+                cl = (d2 >= 0) & (w.door_open[dz] < t) & hp
+                lo = ~zz & (d2 >= 0) & (w.door_owner[dz] >= 0) & (w.home[moving[idx]][:, None] != w.door_owner[dz]) & hp
+                bad = walls_f[cf] | (zz & (cl | water_f[cf])) | lo
+                anyb = bad.any(1)
+                first = bad.argmax(1)
+                rows = np.arange(len(idx))
+                if ci == 0:
+                    hit[idx[anyb]] = cf[anyb, first[anyb]]
+                if t % 30 == 0:
+                    for jj in np.flatnonzero(anyb & lo[rows, first])[:3]:
+                        i = moving[idx[jj]]
+                        b_ = w.door_bld[d2[jj, first[jj]]]
+                        self.once(f"refused{i}_{b_}", "refused_entry", who=i, at="a prepper's bunker", note="they banged on the door; it stayed shut")
+                ok = ~anyb
+                thru = ~zz & (d2 >= 0) & (d2 < n_doors)
+                door = np.where(thru.any(1), d2[rows, K - 1 - thru[:, ::-1].argmax(1)], -1)
+                res[idx[ok]] = cand[idx[ok]]
+                opened[idx[ok]] = door[ok]
+                done[idx[ok]] = True
         w.pos[moving] = res.astype(np.float32)
         # Living people open doors as they pass; panicking ones leave them open.
         th = opened >= 0
@@ -1418,10 +1436,10 @@ class Sim(sound.SoundMixin, county.CountyMixin, traffic.TrafficMixin, supplies.S
         if len(led):
             together = self._bld[led] == self._bld[w.leader[led]]
             w.trust[led[together]] = np.minimum(10, w.trust[led[together]] + SC["trust_per_hour_together"])
-            gone = led[(w.state[w.leader[led]] > INFECTED) | (w.trust[led] < SC["trust_leave_below"])]
+            gone = led[~self.living()[w.leader[led]] | (w.trust[led] < SC["trust_leave_below"])]
             for p in gone:
                 if p in w.names:
-                    why = "the leader is gone" if w.state[w.leader[p]] > INFECTED else f"trust fell to {w.trust[p]:.1f}"
+                    why = "the leader is gone" if not self.living()[w.leader[p]] else f"trust fell to {w.trust[p]:.1f}"
                     self.log("left_group", p, why=why)
                 w.leader[p] = -1
         # Injuries heal, faster with a medic in the same building.

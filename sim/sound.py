@@ -69,7 +69,8 @@ class SoundMixin:
         if not hasattr(self, "_bunker_mask"):
             self._bunker_mask = np.array([k == "bunker" for k in w.kind] + [False])
         under = self._bunker_mask[np.where(sb >= 0, sb, -1)]
-        loss = loss + np.where(diff & under[None, :], SC["earth_db"], 0.0)
+        below = self._bunker_mask[np.where(Pb >= 0, Pb, -1).astype(int)]           # listeners down there too
+        loss = loss + np.where(diff & (under[None, :] | below[:, None]), SC["earth_db"], 0.0)
         ambient = floor
         return S, L - loss - ambient - 3.0
 

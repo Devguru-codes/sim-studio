@@ -44,7 +44,8 @@ pop = int(rows[0]["human"]) + int(rows[0]["infected"])
 st_w = win["st"]
 near = np.linalg.norm(win["xy"] - np.asarray(a.center, np.float32), axis=2) < a.size if a.center else np.ones(st_w.shape, bool)
 newbite = np.zeros(len(st_w))
-newbite[1:] = ((st_w[:-1] == 0) & (st_w[1:] == 1) & near[1:]).sum(1)
+nxt = np.vstack([st_w[2:], st_w[-1:]])                        # dying of thirst/hunger turns next tick: not a bite
+newbite[1:] = ((st_w[:-1] == 0) & (st_w[1:] == 1) & (nxt != 2) & near[1:]).sum(1)
 burst = np.convolve(newbite, np.ones(3))[:len(newbite)]
 bites = {}                                              # id -> tick it turns (for the character card's countdown)
 for line in open(os.path.join(a.run, "events.jsonl")):

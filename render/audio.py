@@ -179,18 +179,28 @@ def mix_shot(run, t0_tick, seconds, speed, center, out_wav, dt=2.0):
     hour = (t0_tick * dt / 3600) % 24
     track += ambient(seconds, hour < 6 or hour >= 20)
     ticks, rows = sound_log(run)
-    for e in rows[bisect.bisect_left(ticks, t0_tick - 2):bisect.bisect_right(ticks, t1)]:
+    # Look back an hour: an alarm or generator that started before the shot is still sounding in it.
+    for e in rows[bisect.bisect_left(ticks, t0_tick - 3600 / dt):bisect.bisect_right(ticks, t1)]:
+        if e["tick"] + e.get("dur_s", 4) / dt < t0_tick - 2:
+            continue                                                # over before the shot starts
         d = max(5.0, math.hypot(e["x"] - center[0], e["y"] - center[1]))
         level = e["db"] - 20 * math.log10(d)                       # what the camera would hear
         gain = 10 ** ((level - 70) / 20)
         if gain < 0.01:
             continue
         clip = sfx.get(e["sound"])
-        start = int(max(0, (e["tick"] - t0_tick) * dt / speed) * SR)
+        lead = (e["tick"] - t0_tick) * dt / speed                  # seconds into the shot it starts (< 0: already going)
+        start = int(max(0.0, lead) * SR)
         if clip is None or start >= n:
             continue
-        loops = int(min(e.get("dur_s", 4), seconds * speed) / (len(clip) / SR)) + 1 if e.get("dur_s", 4) > 10 else 1
-        seg = np.tile(clip, loops)[:n - start] * min(gain, 1.5)
+        long_ = e.get("dur_s", 4) > 10
+        if lead < 0 and not long_:
+            continue                                                # a short bang that started earlier is over
+        loops = int(min(e.get("dur_s", 4), seconds * speed - min(0.0, lead)) / (len(clip) / SR)) + 2 if long_ else 1
+        seg = np.tile(clip, loops)
+        skip = int(-min(0.0, lead) * SR) % len(clip) if long_ else 0         # join a looping sound mid-cycle
+        left = (e["tick"] + e.get("dur_s", 4) / dt - t0_tick) * dt / speed if long_ else seconds   # long ones stop on time
+        seg = seg[skip:skip + min(n - start, int(max(0.0, left) * SR) - start)] * min(gain, 1.5)
         track[start:start + len(seg)] += _lp(seg, int(1 + min(30, d / 15)))   # distance muffles highs
     peak = np.abs(track).max()
     if peak > 0.95:

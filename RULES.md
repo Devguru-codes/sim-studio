@@ -160,7 +160,7 @@ with a little randomness, because people aren't perfectly rational.
 
 | Action | Who picks it |
 |---|---|
-| routine | Unaware people go to work (8:00–16:00) or home. Rumour-only people mostly carry on. |
+| routine | Unaware people go to work (8:00–16:00) or home. Rumour-only people mostly carry on. Nobody works in a bunker, a hen house or on the base except the soldiers. |
 | sleep | 23:00–06:30, indoors and with nothing in sight. |
 | shelter | Default once warned. Preppers go below at the first rumour and seal the door. |
 | barricade | People who understand, indoors, while the door isn't already 3× reinforced. |
@@ -218,7 +218,8 @@ with a little randomness, because people aren't perfectly rational.
   as long as any soldier is still alive on the base.
 - **The base as a rescue point:** half of the people who heard the day-4 message trust it. They rate Battalion HQ as a shelter
   at `6 − distance/400 m` (1 km away scores 3.5, against 2–3 for a house) in daylight (07:00–19:00); nobody crosses the county at night. On reaching
-  the base the Guard takes them in, and HQ becomes their home. If the soldiers fall below 8 later,
+  the base the Guard takes them in, and HQ becomes their home. Anyone already on the way at dusk keeps
+  going. If the soldiers fall below 8 later,
   `base_fell` is logged, but people who heard the message still come.
 - **Airlift** (day 7, 12:00): if the base holds, one helicopter lifts 12 civilians off it, children
   first, then the most injured. They leave the map (ABSENT).
@@ -257,7 +258,7 @@ with a little randomness, because people aren't perfectly rational.
 ## Sound
 
 - Each sound has a loudness at 1 m. It falls by 20·log10(distance). Each wall costs 15 dB, and the
-  earth over a bunker another 25 dB.
+  earth over a bunker another 25 dB, whichever side of it the sound is on.
 - A sound is heard where it beats the background noise: 45 dB by day, 30 dB at night. So a gunshot
   carries about 5× farther at night.
 - **Loudness:**
