@@ -293,10 +293,11 @@ def set_time(hour):
         sky.sun_rotation = az
     except AttributeError:
         pass
-    bg.inputs["Strength"].default_value = 0.015 + 0.07 * day          # Nishita sky is physically bright: keep it a fill
+    bg.inputs["Strength"].default_value = 0.04 + 0.05 * day           # Nishita sky is physically bright: keep it a fill
     night = day < 0.12
-    moon_fill.energy = 0.0 if not night else 0.12
+    moon_fill.energy = 0.0 if not night else 0.55                    # a readable blue moonlight: night must not be black
     moon_fill.color = (0.55, 0.65, 1.0)
+    sc.view_settings.exposure = 0.0 if day > 0.3 else 0.7 * (1 - day / 0.3)   # lift the dark hours
     glow = 0.0 if day > 0.3 else 12.0 * (1 - day / 0.3)
     for mt in town.window_mats:
         b = mt.node_tree.nodes["Principled BSDF"]

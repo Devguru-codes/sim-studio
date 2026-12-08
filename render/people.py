@@ -341,9 +341,14 @@ def add_stride(me, rig, zombie):
 
 
 def materials_for(M, L, zombie=False):
-    """Slot materials for a look. Zombies keep their clothes (darkened) so you can tell who they were."""
+    """Slot materials for a look. Zombies keep their clothes, washed toward one sickly olive-grey, so you can tell
+    who they were and, at a glance and from far away, that they are dead."""
     from assets import shade
-    dk = (lambda h: shade(h, 0.55)) if zombie else (lambda h: h)
+
+    def rot(h, k=0.6):                                  # mix with the zombie olive (#6b7350), then darken a little
+        c = [int(h.lstrip("#")[j:j + 2], 16) * (1 - k) + int("6b7350"[j:j + 2], 16) * k for j in (0, 2, 4)]
+        return shade("#%02x%02x%02x" % tuple(int(v) for v in c), 0.8)
+    dk = rot if zombie else (lambda h: h)
     return [M.get(dk(L["top"]), rough=0.9), M.get(dk(L["bottom"]), rough=0.9),
             M.get("#6f8f5a" if zombie else L["skin"], rough=0.75), M.get(dk(L["hair_col"]), rough=0.8),
             M.get(L["shoes"], rough=0.6), M.get("#5a1414", rough=0.5), M.get("#ff3b30", emit=0.0, rough=0.3),

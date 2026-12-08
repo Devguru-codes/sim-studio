@@ -69,6 +69,7 @@ python -I sim/test_replay.py               # quiet hour of a fresh run (~2 min)
 python -I sim/test_replay.py runs/ep1      # busy hour from the middle of a finished run
 python -I sim/test_replay.py --resume      # a killed and resumed run must match an unbroken one (~8 min)
 python -I sim/test_replay.py --supplies    # power cut, dry taps, spoiling and rationing happen on time (~6 min)
+python -I sim/test_director.py             # narration: no placeholder names, no "29.0 hours", no line twice (<1 s)
 
 # Render a single shot by hand (see the docstring in render/render3.py for all flags)
 blender -b -P render/render3.py -- --run runs/ep1 --window runs/ep1/shots/test --out renders/test --center 300 120 --size 40

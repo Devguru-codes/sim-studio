@@ -3,11 +3,12 @@
 python compose.py --run ../runs/v3 --window ../runs/v3/shots/er --frames ../renders/er --place "Greywater County Hospital"
                   --focus "Dana Reyes" --caption "..." --out er.mp4
 
-Top-left: DAY / clock / place. Top-right: ALIVE / INFECTED / PUT DOWN (live, from stats.csv).
+Top-left: DAY / clock / place. Top-right: ALIVE / INFECTED / PUT DOWN (live, from stats.csv), and the outbreak's
+stage (director.outbreak_stage). Three or more bites in 6 s near --center shake the frame and flash it red.
 Name tags over every named character in frame, with what they are doing right now.
 Character card (role, state, NERVE / FITNESS / SKILL) for --focus. Captions sit in the phone-safe zone.
 """
-import argparse, bisect, csv, glob, json, os, subprocess
+import argparse, bisect, csv, glob, json, os, subprocess, sys
 import numpy as np
 from PIL import Image, ImageDraw, ImageFont
 
@@ -19,13 +20,17 @@ ap.add_argument("--place", default="")
 ap.add_argument("--focus", default="")
 ap.add_argument("--caption", default="")
 ap.add_argument("--out", required=True)
+ap.add_argument("--center", type=float, nargs=2, help="shot centre (m): only bites near it shake the frame")
+ap.add_argument("--size", type=float, default=18)
 a = ap.parse_args()
+sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "sim"))
+from director import outbreak_stage  # noqa: E402
 
 ACTIONS = ["routine", "flee", "shelter", "barricade", "fight", "gather", "scavenge", "evacuate", "hide", "help", "frozen",
-           "block_bridge", "sleep", "fetch_water"]
+           "block_bridge", "sleep", "fetch_water", "stock_up"]
 VERB = {"routine": "", "flee": "RUNNING", "shelter": "SEEKING SHELTER", "barricade": "BARRICADING", "fight": "FIGHTING",
         "gather": "FINDING FAMILY", "scavenge": "SCAVENGING", "evacuate": "HEADING EAST", "hide": "HIDING", "help": "HELPING",
-        "frozen": "FROZEN", "block_bridge": "HOLDING THE BRIDGE", "sleep": "ASLEEP", "fetch_water": "FETCHING WATER"}
+        "frozen": "FROZEN", "block_bridge": "HOLDING THE BRIDGE", "sleep": "ASLEEP", "fetch_water": "FETCHING WATER", "stock_up": "STOCKING UP"}
 meta = json.load(open(os.path.join(a.frames, "tags.json")))
 tags, t0, dt, speed, fps = meta["tags"], meta["t0"], meta["dt"], meta["speed"], meta["fps"]
 upstairs = meta.get("upstairs", {})
@@ -34,12 +39,25 @@ ticks = [int(r["tick"]) for r in rows]
 people = json.load(open(os.path.join(a.run, "people.json")))
 by_name = {v["name"]: (int(k), v["role"]) for k, v in people.items()}
 win = np.load(os.path.join(a.window, "window.npz"))
+pop = int(rows[0]["human"]) + int(rows[0]["infected"])
+# Mass bites on screen: bites in the last 3 ticks (6 s) near the shot centre drive a shake and a red flash.
+st_w = win["st"]
+near = np.linalg.norm(win["xy"] - np.asarray(a.center, np.float32), axis=2) < a.size if a.center else np.ones(st_w.shape, bool)
+newbite = np.zeros(len(st_w))
+newbite[1:] = ((st_w[:-1] == 0) & (st_w[1:] == 1) & near[1:]).sum(1)
+burst = np.convolve(newbite, np.ones(3))[:len(newbite)]
+bites = {}                                              # id -> tick it turns (for the character card's countdown)
+for line in open(os.path.join(a.run, "events.jsonl")):
+    e = json.loads(line)
+    if e["kind"] == "bitten" and "id" in e and e["tick"] <= t0:
+        bites[e["id"]] = e["tick"] + e.get("turns_in_h", 0) * 1800
 
 F_ = "C:/Windows/Fonts/"
 BOLD = F_ + "bahnschrift.ttf" if os.path.exists(F_ + "bahnschrift.ttf") else F_ + "arialbd.ttf"
 MONO = F_ + "consola.ttf"
 GREEN, AMBER, RED, INK, PANEL = (76, 211, 123), (245, 166, 35), (229, 72, 77), (236, 240, 244), (12, 16, 22, 210)
 STATE = {0: ("ALIVE", GREEN), 1: ("BITTEN", AMBER), 2: ("TURNED", RED), 3: ("DEAD", (150, 150, 150))}
+STAGE_COLOUR = {"SPREADING": AMBER, "CRITICAL": RED, "COLLAPSED": RED, "HOLDING OUT": AMBER, "CONTAINED": GREEN, "WIPED OUT": (150, 150, 150)}
 
 
 def font(path, px):
@@ -56,9 +74,16 @@ for k, fp in enumerate(frames):
     tick = t0 + k * speed / fps / dt
     r = rows[max(0, bisect.bisect_right(ticks, tick) - 1)]
     secs = tick * dt
-    day, hh, mm = int(secs // 86400) + 1, int(secs // 3600 % 24), int(secs // 60 % 60)
+    day, hh, mm, ss = int(secs // 86400) + 1, int(secs // 3600 % 24), int(secs // 60 % 60), int(secs % 60)
     img = Image.open(fp).convert("RGBA")
     W, H = img.size
+    kk = min(int(tick - t0), len(st_w) - 1)
+    jolt = float(np.clip((burst[kk] - 2) / 4, 0, 1))                # 3+ bites in 6 s on screen
+    if jolt:
+        g = np.random.default_rng(k)
+        ox, oy = (np.array([W, H]) * 0.01 + g.uniform(-1, 1, 2) * jolt * 12 * H / 1080).astype(int)
+        img = img.resize((int(W * 1.02), int(H * 1.02))).crop((ox, oy, ox + W, oy + H))
+        img = Image.alpha_composite(img, Image.new("RGBA", img.size, (170, 0, 0, int(70 * jolt))))
     s = H / 1080
     lay = Image.new("RGBA", img.size, (0, 0, 0, 0))
     d = ImageDraw.Draw(lay)
@@ -66,7 +91,7 @@ for k, fp in enumerate(frames):
     pw = max(340 * s, d.textlength(a.place.upper(), font=font(BOLD, 26 * s)) + 44 * s)
     d.rounded_rectangle([M, M, M + pw, M + (120 if a.place else 84) * s], int(8 * s), fill=PANEL)
     d.text((M + 22 * s, M + 12 * s), f"DAY {day}", font=font(BOLD, 46 * s), fill=INK)
-    d.text((M + 196 * s, M + 26 * s), f"{hh:02d}:{mm:02d}", font=font(MONO, 32 * s), fill=(170, 180, 190))
+    d.text((M + 196 * s, M + 26 * s), f"{hh:02d}:{mm:02d}:{ss:02d}", font=font(MONO, 32 * s), fill=(170, 180, 190))   # running seconds: time visibly moves
     if a.place:
         d.text((M + 22 * s, M + 76 * s), a.place.upper(), font=font(BOLD, 26 * s), fill=AMBER)
     out = [w for w, k in (("POWER OUT", "power"), ("TAPS DRY", "taps")) if r.get(k) == "0"]   # the outages, once they happen
@@ -78,23 +103,21 @@ for k, fp in enumerate(frames):
     cw = int(200 * s)
     vals = (("ALIVE", int(r["human"]), GREEN), ("INFECTED", int(r["infected"]) + int(r["zombie"]), RED), ("PUT DOWN", int(r["dead"]), (170, 170, 170)))
     if "county_alive" in r:                                     # the whole county, under the town numbers
-        cl = f"COUNTY  {int(r['human']) + int(r['infected']) + int(r['county_alive']):,} alive  /  40,000"
+        cl = f"WHOLE COUNTY:  {int(r['human']) + int(r['infected']) + int(r['county_alive']):,} OF 40,000 ALIVE"
         d.text((W - M - d.textlength(cl, font=font(BOLD, 22 * s)), M + 112 * s), cl, font=font(BOLD, 22 * s), fill=(200, 205, 210))
+    ago = rows[max(0, bisect.bisect_right(ticks, tick - 43200) - 1)]
+    stage = outbreak_stage(int(r["human"]), int(r["infected"]), int(r["zombie"]), int(ago["human"]), pop)
+    sl = f"OUTBREAK:  {stage}"
+    sf = font(BOLD, 24 * s)
+    sx = W - M - d.textlength(sl, font=sf) - 36 * s
+    d.rounded_rectangle([sx, M + 146 * s, W - M, M + 186 * s], int(8 * s), fill=PANEL)
+    d.text((sx + 18 * s, M + 153 * s), sl, font=sf, fill=STAGE_COLOUR[stage])
     for j, (lab, val, colr) in enumerate(vals):
         x = W - M - (3 - j) * (cw + int(10 * s))
         d.rounded_rectangle([x, M, x + cw, M + 104 * s], int(8 * s), fill=PANEL)
         d.text((x + 18 * s, M + 12 * s), lab, font=font(BOLD, 22 * s), fill=colr)
         d.text((x + 18 * s, M + 40 * s), f"{val:,}", font=font(BOLD, 50 * s), fill=INK)
-    for u, v, alive, dead, shown in upstairs.get(str(k), []):      # which floor the cutaway shows, and who is on the others
-        others = "  ".join(t for t in (f"{alive} ALIVE" if alive else "", f"{dead} TURNED" if dead else "") if t)
-        if v * H < M + 150 * s:                                  # would sit on the clock or the counters
-            continue
-        txt = "  ·  ".join(t for t in ((f"FLOOR {shown + 1}" if shown else ""), (("OTHER FLOORS  " if shown else "UPSTAIRS  ") + others if others else "")) if t)
-        fu = font(BOLD, 20 * s)
-        tw = d.textlength(txt, font=fu)
-        bx, by = u * W - tw / 2 - 10 * s, v * H - 16 * s
-        d.rounded_rectangle([bx, by, bx + tw + 20 * s, by + 32 * s], int(6 * s), fill=PANEL, outline=(RED if dead else (150, 160, 170)) + (255,), width=max(1, int(2 * s)))
-        d.text((bx + 10 * s, by + 4 * s), txt, font=fu, fill=RED if dead else INK)
+    boxes = []
     for name, (u, v, st, act) in tags.get(str(k), {}).items():
         px, py = u * W, v * H
         lab, colr = STATE[st]
@@ -104,21 +127,38 @@ for k, fp in enumerate(frames):
         tw = max(d.textlength(line1, font=f1), d.textlength(verb, font=f2) if verb else 0)
         bh = (64 if verb else 40) * s
         bx, by = px - tw / 2 - 12 * s, py - bh - 34 * s
+        boxes.append((bx, by, bx + tw + 24 * s, by + bh))
         d.line([px, py - 6 * s, px, by + bh], fill=colr + (255,), width=max(1, int(3 * s)))
         d.rounded_rectangle([bx, by, bx + tw + 24 * s, by + bh], int(6 * s), fill=PANEL, outline=colr + (255,), width=max(1, int(2 * s)))
         d.text((bx + 12 * s, by + 5 * s), line1, font=f1, fill=INK)
         if verb:
             d.text((bx + 12 * s, by + 38 * s), verb, font=f2, fill=colr)
+    for u, v, alive, dead, shown in upstairs.get(str(k), []):      # only the threat: the dead on floors the cutaway hides
+        if not dead or v * H < M + 150 * s:                      # nothing to warn about, or it would sit on the HUD
+            continue
+        txt = f"{dead} TURNED ON OTHER FLOORS" if shown else f"{dead} TURNED UPSTAIRS"
+        fu = font(BOLD, 20 * s)
+        tw = d.textlength(txt, font=fu)
+        bx, by = u * W - tw / 2 - 10 * s, v * H - 16 * s
+        r_ = (bx, by, bx + tw + 20 * s, by + 32 * s)
+        if any(r_[0] < q[2] and q[0] < r_[2] and r_[1] < q[3] and q[1] < r_[3] for q in boxes):
+            continue                                             # never on top of a name tag
+        d.rounded_rectangle(r_, int(6 * s), fill=PANEL, outline=RED + (255,), width=max(1, int(2 * s)))
+        d.text((bx + 10 * s, by + 4 * s), txt, font=fu, fill=RED)
     if a.focus in by_name:
         i, role = by_name[a.focus]
-        kk = min(int((tick - t0)), len(win["st"]) - 1)
-        st = int(win["st"][kk, i])
+        st = int(st_w[kk, i])
         lab, colr = STATE[st]
         x, y, w, h = M, int(M + 140 * s), int(460 * s), int(230 * s)      # under the clock, clear of captions
         d.rounded_rectangle([x, y, x + w, y + h], int(8 * s), fill=PANEL)
         d.rectangle([x, y, x + int(8 * s), y + h], fill=colr)
         d.text((x + 28 * s, y + 16 * s), a.focus.upper(), font=font(BOLD, 38 * s), fill=INK)
         d.text((x + 28 * s, y + 60 * s), role.upper(), font=font(BOLD, 21 * s), fill=(160, 170, 180))
+        if st == 1 and i in bites:                              # the clock the viewer watches run down
+            left = max(0, (bites[i] - tick) * dt)
+            cd = f"TURNS IN {int(left // 3600)}H {int(left // 60 % 60):02d}M"
+            cf = font(BOLD, 24 * s)
+            d.text((x + w - 24 * s - d.textlength(cd, font=cf), y + 60 * s), cd, font=cf, fill=AMBER)
         lf = font(BOLD, 24 * s)
         d.text((x + w - 24 * s - d.textlength(lab, font=lf), y + 22 * s), lab, font=lf, fill=colr)
         for j, (stat, val) in enumerate((("NERVE", win["nerve"][i]), ("FITNESS", win["fitness"][i]), ("SKILL", win["skill"][i]))):

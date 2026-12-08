@@ -74,6 +74,7 @@ class CountyMixin:
                 d["carry"] = to_town - k
                 if k:
                     n_in = self.spawn(ZOMBIE, k, d["entry"])
+                    d["Z"] += k - n_in                                    # no free slot: they stay in the district
                     if n_in >= 3:
                         self.log("horde_arrives", district=name, size=n_in, x=d["entry"][0], y=d["entry"][1],
                                  note=f"{n_in} of the dead walk in from {name}")

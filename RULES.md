@@ -8,6 +8,9 @@ Why the rules are what they are is in [RESEARCH.md](RESEARCH.md).
 
 - One tick is **2 seconds**, a sim minute is 30 ticks, and a day is 43,200 ticks.
 - One map cell is **1 metre**. The town is 1,000 × 540 m, with a river, two bridges, a highway and farms.
+- **Walls hold:** movement checks points every 0.9 m along a step (so no 1 m wall fits between two), not just where it lands. A
+  lunge covers 3 m and a sprint up to 10 m per tick, so checking only the landing cell let bodies step
+  over 1 m walls and locked doors.
 - The run is deterministic: **seed 7** gives the same story every time. A checkpoint is saved every
   sim hour, and `replay.py` re-runs any window from one exactly.
 - Each tick runs in this order: turning → seeing → hearing → news → fear → decisions → fighting and
@@ -27,7 +30,8 @@ Why the rules are what they are is in [RESEARCH.md](RESEARCH.md).
 - **The county**: 6 more towns and farm districts, about 40,000 people in total. They are modelled
   as whole populations, not individuals. Where the county meets the map, it turns into individuals:
   hordes walk in along the roads and refugees arrive.
-- A **reserve** of 1,500 off-map people supplies those arrivals.
+- A **reserve** of 1,500 off-map people supplies those arrivals. Once it is used up, nobody else
+  arrives: the dead headed for Greywater stay in their district's numbers instead.
 
 ## The states
 
@@ -76,6 +80,10 @@ This is why the hospital falls on the first night. After 48 hours, people can le
 - A zombie that grabs someone holds on for **3 ticks (6 s)** before the bite lands. Then it stays busy
   feeding for **40–120 s**, and grabs nobody else in that time. That is what gives a room time to run.
 - When 3 or more zombies hold one person, there is a 15% chance per bite that they are **mauled**.
+  A mauled body lies where it fell (it no longer acts, and the dead stop treating it as prey) until it
+  rises; feeding on it again doesn't restart that clock.
+- **Shoves and knock-asides** (breaking free, a car knocking a zombie aside, stepping out of a car) only
+  happen if the way is clear of walls.
 - **Escape:** each tick, a held person may break free.
   - The chance starts at 30%. Fitness and stamina raise it, and so does each person helping them (+15%).
   - Each extra zombie holding on lowers it by 12%.
@@ -92,7 +100,7 @@ This is why the hospital falls on the first night. After 48 hours, people can le
   | Who is in charge | What they do |
   |---|---|
   | Nobody there understands bites | Bandage the person and put them to bed. |
-  | An empathetic leader | Restrain them in a back room. Restrained zombies can work loose. |
+  | An empathetic leader | Restrain them in a back room. Restrained zombies work loose (3% an hour, about a day and a half). |
   | A hard, armed leader | Shoot them in the head. They stay down, and the family's trust collapses. |
   | Anyone else | Send them out. |
 
@@ -141,6 +149,8 @@ This is why the hospital falls on the first night. After 48 hours, people can le
   minutes, or about 4 minutes with 12 bodies.
 - **Barricading:** people inside pile furniture and boards against the door, adding hit points up to
   6× the door's strength. While 6 or more zombies are pushing, barricading works at only 30% efficiency.
+- **Retaking a building:** once every door is shut again, the front door is back to full strength and
+  no window is broken, the building no longer counts as broken into.
 - People open doors as they pass. People in a panic leave them open.
 
 ## The living: how people decide
@@ -166,7 +176,7 @@ with a little randomness, because people aren't perfectly rational.
 
 - **Commitment:** once they choose, people stick with it for about 90 s. Only flee or frozen can interrupt.
 - **Groups:**
-  - Leaders (leadership 7 or more) recruit aware people within 8 m.
+  - Leaders (leadership 7 or more) recruit aware people within 8 m in the same building (or both outside).
   - Followers copy their leader's choice when their own best option is weak, with a chance that grows with their trust.
   - Trust grows by surviving together. People leave a group when trust falls below 2.5.
 - **Training:** soldiers, police, veterans and hunters feel only half the fear.
@@ -194,8 +204,24 @@ with a little randomness, because people aren't perfectly rational.
   - Every 5 minutes, an aware, awake household phones its members (50% chance each).
   - Awake people within 3 m talk to each other (60%).
   - They share what they know about bites and the safe east side.
-- **Emergency broadcast** (day 2, 08:00): 75% of people indoors hear "Stay indoors. Lock your doors.
-  Avoid the injured."
+- **Emergency broadcasts:** while the grid is up, 75% of people indoors hear each one (TV and radio).
+  After the power fails, only battery radios (25%) and rooms on a running generator hear it.
+
+  | When | Says | Teaches |
+  |---|---|---|
+  | Day 2, 08:00 | "Stay indoors. Lock your doors. Avoid the injured." | Bites; awareness. |
+  | Day 3, 12:00 | "Destroy the brain. Anyone bitten will turn." | Everyone who hears it understands. |
+  | Day 4, 08:00 | "The Guard is holding Camp Greywater." Only if 8+ soldiers are still alive; otherwise the base is silent. | The base as a rescue point. |
+  | Day 14, 08:00 | A recorded loop: "Help is coming." | Nothing. |
+
+- **Quarantine at the base:** a bitten person the Guard holds on the base is put down when they turn,
+  as long as any soldier is still alive on the base.
+- **The base as a rescue point:** half of the people who heard the day-4 message trust it. They rate Battalion HQ as a shelter
+  at `6 − distance/400 m` (1 km away scores 3.5, against 2–3 for a house) in daylight (07:00–19:00); nobody crosses the county at night. On reaching
+  the base the Guard takes them in, and HQ becomes their home. If the soldiers fall below 8 later,
+  `base_fell` is logged, but people who heard the message still come.
+- **Airlift** (day 7, 12:00): if the base holds, one helicopter lifts 12 civilians off it, children
+  first, then the most injured. They leave the map (ABSENT).
 - **Seeing:** people see 35 m by day and 12 m by night, in the same space and on the same floor.
   Windows let them see 6 m.
 - **Fear:**
@@ -297,6 +323,9 @@ The numbers are in `SCENARIO["supplies"]` and the code is in [sim/supplies.py](s
   person dies, and gets up.
 - **Supply runs** pick up water as well as food, from other buildings' bottles or a dead
   neighbour's water heater.
+- **Carrying it home:** food and water from a supply run, the river or a shop reach the house only
+  when the carrier does; die on the way and it's lost. Anyone carrying heads straight home (only
+  fleeing, fighting or freezing interrupts them).
 - **The river:** when no building nearby has water, the capable go to the river with jugs, 20 L a
   trip, to one of 8 spots on the banks.
   - River water must be boiled. If anyone in the building has skill 4 or more, or medic skill 5 or
@@ -307,8 +336,15 @@ The numbers are in `SCENARIO["supplies"]` and the code is in [sim/supplies.py](s
 **Food**
 - Each building has food measured in person-days: a home 5–14 per person, a store 1,500–3,000, the
   army base 6,000–9,000.
-- **Panic buying, days 1–3:** households that have heard the rumour take food and water from the
-  shops (store, gas station, pharmacy, bakery, diner) until the shelves are empty.
+- **Panic buying, days 1–3:**
+  - Once a household hears the rumour, its errand-runner (its first adult aged 18–70) walks to the
+    nearest open shop. That's the store, pharmacy, bakery or diner from 07:00 to 22:00, or the gas
+    station at any hour.
+  - They go if home holds less than 10 days of food per person, and they don't go with the dead in sight.
+  - They queue for 5–15 minutes, then carry home up to 4 days of food per family member (20 at most)
+    and 12 L of water per family member (40 L at most).
+  - They make more trips until home is stocked or the shelves are empty, so shops crowd on the
+    first mornings.
 - **Spoiling:** 4 hours after the power goes, perishables go off wherever there's no generator. That's
   35% of a home's food, 30% of a store's and 60–70% of a diner's or bakery's.
 - **Eating:** every hour, the people in a building eat 1/24 of a day each.

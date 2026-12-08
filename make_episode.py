@@ -4,7 +4,7 @@ render it in Blender, overlay the HUD, mix the sound and narration -> cut everyt
 python make_episode.py --run runs/v8 [--res 1280 720] [--fps 24] [--samples 16] [--only 0 3]
 Resumable: finished shots are skipped. Output: <run>/episode/episode.mp4
 """
-import argparse, json, math, os, shutil, subprocess, sys
+import argparse, glob, json, math, os, shutil, subprocess, sys
 import numpy as np
 
 ROOT = os.path.dirname(os.path.abspath(__file__))
@@ -73,13 +73,19 @@ def main():
     for k, s in enumerate(shots):
         d = os.path.join(ep, f"s{k:02d}")
         os.makedirs(d, exist_ok=True)
-        final = os.path.join(d, "final.mp4")
-        parts.append(final)
-        if a.only is not None and k not in a.only or os.path.exists(final):
+        final, spec_path = os.path.join(d, "final.mp4"), os.path.join(d, "shot.json")
+        spec = json.dumps({**s, "res": a.res, "fps": a.fps, "samples": a.samples}, sort_keys=True)
+        done = lambda final=final, spec_path=spec_path, spec=spec: (os.path.exists(final) and os.path.exists(spec_path)
+                                                                      and open(spec_path).read() == spec)
+        parts.append((final, done))
+        if a.only is not None and k not in a.only or done():          # resumable, but only for the very same shot
             continue
+        if os.path.exists(final):
+            os.remove(final)                                          # this number now holds a different shot
         print(f"[{k + 1}/{len(shots)}] {s['type']} {s.get('caption', s.get('title', ''))}", flush=True)
         if s["type"] == "card":
             card(s["title"], s.get("sub", ""), s["seconds"], a.res, final)
+            open(spec_path, "w").write(spec)
             continue
         # Narration first: the shot lasts as long as the line needs.
         nar = os.path.join(d, "narration.wav")
@@ -108,7 +114,8 @@ def main():
         sh(cmd)
         video = os.path.join(d, "video.mp4")
         sh([PY, "-I", os.path.join(ROOT, "render", "compose.py"), "--run", run, "--window", win, "--frames", frames,
-            "--place", s.get("place", ""), "--focus", s.get("focus", ""), "--caption", s.get("caption", ""), "--out", video])
+            "--place", s.get("place", ""), "--focus", s.get("focus", ""), "--caption", s.get("caption", ""), "--out", video,
+            "--center", str(s["center"][0]), str(s["center"][1]), "--size", str(s["size"])])
         sfx = os.path.join(d, "sfx.wav")
         audio.mix_shot(run, tick, secs, speed, s["center"], sfx)
         ins = ["-i", video, "-i", sfx] + (["-i", nar] if os.path.exists(nar) else [])
@@ -116,11 +123,13 @@ def main():
                                         if os.path.exists(nar) else "[s]anull[a]")
         sh(["ffmpeg", "-y", "-loglevel", "error", *ins, "-filter_complex", filt, "-map", "0:v", "-map", "[a]",
             "-c:v", "libx264", "-crf", "18", "-pix_fmt", "yuv420p", "-c:a", "aac", "-b:a", "192k", "-shortest", final])
+        open(spec_path, "w").write(spec)
     # Cut together (cards get silent audio), then lay the music bed under everything.
-    norm = []
-    for p in parts:
-        if not os.path.exists(p):
+    norm, used = [], []
+    for (p, done), s in zip(parts, shots):
+        if not done():
             continue
+        used.append(s)
         q = p.replace("final.mp4", "norm.mp4")
         has_a = "audio" in sh(["ffprobe", "-v", "error", "-show_entries", "stream=codec_type", "-of", "csv=p=0", p])
         args = ["ffmpeg", "-y", "-loglevel", "error", "-i", p] + ([] if has_a else ["-f", "lavfi", "-i", "anullsrc=r=44100:cl=stereo"]) + \
@@ -129,7 +138,8 @@ def main():
         sh(args)
         norm.append(q)
     lst = os.path.join(ep, "list.txt")
-    open(lst, "w").write("".join(f"file '{p}'\n" for p in norm))
+    quote = lambda p: "'" + p.replace("'", "'\\''") + "'"              # ffmpeg concat quoting (an apostrophe in a path)
+    open(lst, "w").write("".join(f"file {quote(p)}\n" for p in norm))
     cut = os.path.join(ep, "cut.mp4")
     sh(["ffmpeg", "-y", "-loglevel", "error", "-f", "concat", "-safe", "0", "-i", lst, "-c", "copy", cut])
     dur = float(sh(["ffprobe", "-v", "error", "-show_entries", "format=duration", "-of", "csv=p=0", cut]).strip())
@@ -140,6 +150,50 @@ def main():
         "[1:a]volume=0.35[m];[0:a][m]amix=inputs=2:duration=first:normalize=0[a]", "-map", "0:v", "-map", "[a]",
         "-c:v", "copy", "-c:a", "aac", "-b:a", "192k", out])
     print("wrote", out, f"({dur:.0f} s)")
+    youtube_kit(run, ep, norm, used, a.res)
+
+
+def youtube_kit(run, ep, norm, shots, res):
+    """What the upload needs: chapters (from the day cards), a description and a thumbnail from the cold open."""
+    from PIL import Image, ImageDraw, ImageFont
+    lens = [float(sh(["ffprobe", "-v", "error", "-show_entries", "format=duration", "-of", "csv=p=0", q]).strip()) for q in norm]
+    starts = np.concatenate([[0], np.cumsum(lens)[:-1]])
+    marks = [(0.0, "Cold open")] + [(t, "Day 1" if "simulated" in s["title"] else s["title"] + (f": {s['stage'].capitalize()}" if s.get("stage") else ""))
+                                    for t, s in zip(starts, shots) if s["type"] == "card" and t > 0]
+    if len(marks) > 1 and shots and shots[0].get("cold_open") is None:
+        marks = marks[1:]
+    chapters = [m for k, m in enumerate(marks) if k + 1 == len(marks) or marks[k + 1][0] - m[0] >= 10]   # YouTube: 10 s minimum
+    chapters = [(0.0, chapters[0][1])] + chapters[1:] if chapters else []
+    stamp = lambda t: f"{int(t // 60)}:{int(t % 60):02d}"
+    stats = [l.strip().split(",") for l in open(os.path.join(run, "stats.csv"))][1:]
+    start_pop, end_alive = int(stats[0][3]) + int(stats[0][4]), int(stats[-1][3]) + int(stats[-1][4])
+    days = int(stats[-1][1])
+    span = f"{days} day{'s' if days != 1 else ''}"
+    title = shots[1]["title"] if len(shots) > 1 and shots[1]["type"] == "card" else f"I simulated {span} of a zombie outbreak"
+    desc = [f"{start_pop:,} people. {span}. {end_alive:,} still alive at the end.", "",
+            "Every person in this town is simulated: a job, a family, nerve, fitness, what they know and what they fear.",
+            "Nobody is scripted. The story is whatever the simulation did.", ""]
+    if len(chapters) >= 3:
+        desc += ["Chapters"] + [f"{stamp(t)} {name}" for t, name in chapters] + [""]
+    desc += ["Made with a custom Python agent simulation, rendered in Blender, narrated with Kokoro TTS. Music is synthesized."]
+    open(os.path.join(ep, "youtube.txt"), "w", encoding="utf-8").write(f"TITLE\n{title}\n\nDESCRIPTION\n" + "\n".join(desc) + "\n")
+    # Thumbnail: a frame from the cold open, with the hook in big letters.
+    raw = sorted(glob.glob(os.path.join(os.path.dirname(norm[0]), "frames", "f_*.png")))       # the clean render, no HUD
+    if raw:
+        img = Image.open(raw[int(len(raw) * 0.6)]).convert("RGB").resize((1280, 720))
+    else:
+        png = os.path.join(ep, "thumbnail.png")
+        sh(["ffmpeg", "-y", "-loglevel", "error", "-ss", f"{lens[0] * 0.6:.2f}", "-i", norm[0], "-frames:v", "1", "-vf", "scale=1280:720", png])
+        img = Image.open(png).convert("RGB")
+    d = ImageDraw.Draw(img)
+    try:
+        big, small = ImageFont.truetype("C:/Windows/Fonts/bahnschrift.ttf", 150), ImageFont.truetype("C:/Windows/Fonts/bahnschrift.ttf", 64)
+    except OSError:
+        big, small = ImageFont.load_default(150), ImageFont.load_default(64)
+    d.text((48, 40), span.upper(), font=big, fill=(245, 166, 35), stroke_width=8, stroke_fill=(0, 0, 0))
+    d.text((52, 210), f"{start_pop:,} -> {end_alive:,} ALIVE", font=small, fill=(236, 240, 244), stroke_width=6, stroke_fill=(0, 0, 0))
+    img.save(os.path.join(ep, "thumbnail.jpg"), quality=92)
+    print("wrote", os.path.join(ep, "youtube.txt"), "and thumbnail.jpg")
 
 
 if __name__ == "__main__":

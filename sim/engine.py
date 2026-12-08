@@ -58,7 +58,15 @@ SCENARIO = {
     "soldiers": 40,
     "max_sirens": 2,                                     # 911 calls answered with lights and sirens
     "ambient_day": 45.0, "ambient_night": 30.0, "wall_db": 15.0, "earth_db": 25.0, "max_sounds": 600,
-    "broadcast": [2, 8],                                 # day, hour of the emergency broadcast
+    # Emergency broadcasts: day, hour, what it teaches, what it says. TV and radio reach 75% of people indoors
+    # while there's power; after the grid fails only battery radios (25%) and buildings on a generator hear it.
+    "broadcasts": [[2, 8, "stay", "Stay indoors. Lock your doors. Avoid the injured."],
+                   [3, 12, "head", "The infected do not stop for wounds. Destroy the brain. Anyone bitten will turn."],
+                   [4, 8, "base", "The National Guard is holding Camp Greywater. Survivors, make your way there by daylight."],
+                   [14, 8, "last", "This is a recorded message. Stay indoors. Help is coming."]],
+    "base_holds_min": 8,                                 # soldiers still human for the base to call itself a rescue point
+    "base_bonus": 6.0,                                   # how strongly people who heard it prefer the base as shelter
+    "airlift": [7, 12, 12],                              # day, hour, seats: one helicopter lifts civilians off the base
     "county_total": 40000, "reserve_slots": 1500,        # Greywater + county; slots for people who arrive later
     "glass_hp": 12.0, "glass_hit": 0.0067, "glass_mob": 10, "door_mob": 6, "door_lone_factor": 0.1,   # plate glass: 10 bodies ~6 min, full crowd ~5 min
     "mob_cap": 12, "car_hit": 0.00075, "barricade_under_attack": 0.3,   # most bodies that can push at once; car glass: 6 bodies ~7 min, 12 ~4 min
@@ -77,10 +85,10 @@ SCENARIO = {
         "fuel_hours": {"hospital": [72, 120], "bunker": [100, 250], "compound": [300, 600], "hq": [300, 600], "barracks": [300, 600],
                        "default": [24, 72]},
         "perishable": {"house": 0.35, "apartment": 0.35, "farmhouse": 0.2, "store": 0.3, "diner": 0.6, "bakery": 0.7, "default": 0.15},
-        "ration_from_hour": 48, "panic_buy_per_hour": 0.08, "sick_per_day_raw": 0.5, "sick_hours": [72, 168], "sick_death_per_hour": 0.0005,
+        "ration_from_hour": 48, "stock_up_days": 3, "carry_days": 20, "sick_per_day_raw": 0.5, "sick_hours": [72, 168], "sick_death_per_hour": 0.0005,
     },
     "disbelief_hours": 48, "understand_seen_s": 300,   # nobody grasps what the dead are before this; then 5 min of watching one
-    "trust_leave_below": 2.5, "discovery_per_hour": 0.15, "restraint_break_per_tick": 0.004,                 # shop windows: hits to break (per body per 2 s tick)
+    "trust_leave_below": 2.5, "discovery_per_hour": 0.15, "restraint_break_per_hour": 0.03,                 # shop windows: hits to break (per body per 2 s tick)
 }
 
 
@@ -103,10 +111,11 @@ SC = load_scenario()
 DT = 2.0
 TICKS_PER_MIN = int(60 / DT)
 TICKS_PER_DAY = 24 * 60 * TICKS_PER_MIN
+TPH = 60 * TICKS_PER_MIN
 HUMAN, INFECTED, ZOMBIE, DEAD, ABSENT = 0, 1, 2, 3, 4      # ABSENT: off-map reserve (county arrivals)
 MILITARY = ("compound", "hq", "barracks", "armory", "motorpool")
 ACTIONS = ["routine", "flee", "shelter", "barricade", "fight", "gather", "scavenge", "evacuate", "hide", "help", "frozen",
-           "block_bridge", "sleep", "fetch_water"]
+           "block_bridge", "sleep", "fetch_water", "stock_up"]
 A = {n: i for i, n in enumerate(ACTIONS)}
 NB = np.array([(1, 0), (-1, 0), (0, 1), (0, -1), (1, 1), (1, -1), (-1, 1), (-1, -1)])
 FIRST = ["Dana", "Vince", "Eli", "Tessa", "Cole", "Marcus", "Ruth", "Ingrid", "Owen", "Priya", "Hank", "June",
@@ -170,10 +179,12 @@ class World(population.PopulationMixin):
         self.nB = len(B)
         self.kind = [b["kind"] for b in B]
         # Anchors: where "being in" a building means standing (largest room centre).
-        self.anchor = []
+        self.anchor, rects = [], []
         for b in B:
             room = max(b["rooms"], key=lambda r: r["w"] * r["h"])
             self.anchor.append((room["x"] + room["w"] // 2, room["y"] + room["h"] // 2))
+            rects.append((room["x"] + 0.6, room["y"] + 0.6, room["w"] - 1.2, room["h"] - 1.2))
+        self.room_rect = np.array(rects, np.float32)             # the main room: where people inside spread out
         # Extra nav targets: the two bridges' east ends (evacuation) and centres (blockades).
         br = self.plan["bridges"]
         self.bridge_mid = [(b["x"] + b["w"] // 2, b["y"] + b["h"] // 2) for b in br]
@@ -282,6 +293,7 @@ class Sim(sound.SoundMixin, county.CountyMixin, traffic.TrafficMixin, supplies.S
             self.stats.write("tick,day,hour,human,infected,zombie,dead,aware,in_buildings,east_side,barricaded,county_alive,county_zombie,county_dead,thirsty,sick,power,taps\n")
         self.flags = set()
         self.sirens = 0
+        self.hq = world.kind.index("hq")                     # where the Guard takes survivors in
         self.last_logged = {}
         self.pick_characters(characters)
 
@@ -313,6 +325,79 @@ class Sim(sound.SoundMixin, county.CountyMixin, traffic.TrafficMixin, supplies.S
         if key not in self.flags:
             self.flags.add(key)
             self.log(kind, **kw)
+
+    def nudge(self, i, to):
+        """Put body i at `to` unless the way there crosses a wall (shoves, knock-asides, stepping out of a car)."""
+        w = self.w
+        to = np.asarray(to, np.float32)
+        k = max(1, int(np.ceil(np.abs(to - w.pos[i]).max() / 0.45)))
+        c = w.cell(w.pos[i] + (to - w.pos[i]) * (np.arange(1, k + 1) / k)[:, None])
+        if not w.walls[c[:, 0], c[:, 1]].any():
+            w.pos[i] = to
+
+    def base_holds(self):
+        w = self.w
+        return int(((w.prof == "soldier") & (w.state == HUMAN)).sum()) >= SC["base_holds_min"]
+
+    def broadcasts(self, hi, hb):
+        """Scheduled emergency broadcasts (each teaches its listeners something), the base as a rescue point,
+        and the one airlift off it."""
+        w, t, r = self.w, self.t, self.w.rng
+        for k, (bd, bh, what, text) in enumerate(SC["broadcasts"]):
+            key = "broadcast" if k == 0 else f"broadcast{k}"          # county.py reads "broadcast"
+            if t < ((bd - 1) * 24 + bh) * TPH or key in self.flags:
+                continue
+            self.flags.add(key)
+            if what == "base" and not self.base_holds():
+                self.flags.add("base_silent")
+                self.log("base_silent", bid=self.hq, note="Camp Greywater stops answering the radio")
+                continue
+            ins = hb >= 0
+            indoors = hi[ins]
+            if t < w.t_power:
+                heard = indoors[r.random(len(indoors)) < 0.75]
+            else:                                                     # battery radios, and generator-lit rooms
+                gen = self.powered(np.bincount(hb[ins], minlength=w.nB) > 0)[hb[ins]]
+                heard = indoors[gen | (r.random(len(indoors)) < 0.25)]
+            w.aware[heard] = np.maximum(w.aware[heard], 1)
+            if what == "stay":
+                if self.believing():                                  # "avoid the injured" isn't "aim for the head"
+                    w.understands[heard[r.random(len(heard)) < 0.5]] = True
+                w.knows_bites[heard] = True                           # "avoid anyone who has been bitten"
+            elif what == "head":
+                w.understands[heard] = self.believing()
+                w.knows_bites[heard] = True
+            elif what == "base":
+                w.knows_base[heard[r.random(len(heard)) < 0.5]] = True       # half trust the Guard enough to make the trip
+            hb_h = w.where(heard) if len(heard) else np.zeros(1, int)      # film it where the most people listened
+            self.log("emergency_broadcast" if what == "stay" else f"broadcast_{what}", bid=int(np.bincount(hb_h).argmax()),
+                     heard=int(len(heard)), note=text,
+                     radio_only=bool(t >= w.t_power))
+        if "broadcast2" in self.flags and "base_fell" not in self.flags and not self.base_holds() and "base_silent" not in self.flags:
+            self.flags.add("base_fell")
+            self.log("base_fell", bid=self.hq, note="the last soldiers at Camp Greywater are gone; the radio still tells people to come")
+        if t % 30 == 0 and len(hi):
+            bx, by, bw, bh_ = town.BASE
+            on = hi[(w.pos[hi, 0] > bx) & (w.pos[hi, 0] < bx + bw) & (w.pos[hi, 1] > by) & (w.pos[hi, 1] < by + bh_)]
+            arrived = on[w.knows_base[on] & (w.home[on] != self.hq) & (w.prof[on] != "soldier")]
+            if len(arrived):
+                w.home[arrived] = self.hq                             # the Guard takes them in
+                for i in arrived[:3]:
+                    if i in w.names:
+                        self.once(f"base{i}", "reached_base", who=i)
+            ad, ah, seats = SC["airlift"]
+            if t >= ((ad - 1) * 24 + ah) * TPH and "airlift" not in self.flags:
+                self.flags.add("airlift")
+                civ = on[(w.prof[on] != "soldier") & (w.state[on] == HUMAN)]
+                if self.base_holds() and len(civ):
+                    order = np.lexsort((r.random(len(civ)), -w.injury[civ], w.years[civ] >= 14))   # children, then the hurt
+                    go = civ[order[:seats]]
+                    w.state[go] = ABSENT
+                    w.reserve[go] = False
+                    self.emit("helicopter", bx + bw / 2, by + bh_ / 2, bld=-1)
+                    self.log("airlift", bid=self.hq, people=int(len(go)), left_behind=int(len(civ) - len(go)),
+                             named=[w.names[int(i)] for i in go if int(i) in w.names],
+                             note="one helicopter, a few seats: children first, then the hurt")
 
     def pick_characters(self, roles):
         """Cast named characters by role, from people who fit it (deterministic)."""
@@ -430,12 +515,25 @@ class Sim(sound.SoundMixin, county.CountyMixin, traffic.TrafficMixin, supplies.S
         day_f = t / TICKS_PER_DAY
         hour = (t * DT / 3600) % 24
         night = hour < 6 or hour >= 20
-        H_ = (w.state <= INFECTED)
+        H_ = (w.state <= INFECTED) & (w.bite_site != "mauled")    # a mauled body lies where it fell until it rises
         Z_ = (w.state == ZOMBIE) & ~w.restrained              # a restrained corpse is tied up in a back room
         hi, zi = np.flatnonzero(H_), np.flatnonzero(Z_)
 
         # 1) Turning.
         turning = np.flatnonzero((w.state == INFECTED) & (w.turn_at <= t))
+        # Quarantine at the base: when someone held there turns, the Guard puts them down.
+        tied = turning[w.restrained[turning]]
+        if len(tied):
+            tb = w.where(tied)
+            on_base = lambda b: (b >= 0) & np.array([w.kind[x] in MILITARY for x in b], bool)
+            guard = on_base(w.where(np.flatnonzero((w.prof == "soldier") & (w.state == HUMAN)))).any()   # anyone left on the base
+            held = tied[on_base(tb)] if guard else tied[:0]
+            if len(held):
+                w.state[held] = DEAD; w.died_tick[held] = t; w.restrained[held] = False
+                for i in held:
+                    self.emit("rifle", *w.pos[i])
+                    self.log("quarantine_put_down", i, note="the Guard was waiting for it")
+                turning = np.setdiff1d(turning, held)
         for i in turning:
             b = w.where(np.array([i]))[0]
             others = int(((w.where(hi) == b) & (hi != i)).sum()) if b >= 0 else 0
@@ -461,7 +559,7 @@ class Sim(sound.SoundMixin, county.CountyMixin, traffic.TrafficMixin, supplies.S
         w.turned_tick[turning] = t
         w.died_tick[turning] = t
         if len(turning):
-            H_ = (w.state <= INFECTED); Z_ = (w.state == ZOMBIE) & ~w.restrained
+            H_ = (w.state <= INFECTED) & (w.bite_site != "mauled"); Z_ = (w.state == ZOMBIE) & ~w.restrained
             hi, zi = np.flatnonzero(H_), np.flatnonzero(Z_)
 
         # 2) Perception.
@@ -533,16 +631,7 @@ class Sim(sound.SoundMixin, county.CountyMixin, traffic.TrafficMixin, supplies.S
                     w.knows_east[ia[share]] = True; w.knows_east[ib[share]] = True
                     tell = (w.knows_bites[ia] != w.knows_bites[ib]) & up_ & (r.random(len(pr)) < 0.5)
                     w.knows_bites[ia[tell]] = True; w.knows_bites[ib[tell]] = True
-        bd, bh = SC["broadcast"]
-        if t >= ((bd - 1) * 24 + bh) * 60 * TICKS_PER_MIN and "broadcast" not in self.flags:     # the emergency broadcast
-            self.flags.add("broadcast")
-            home_now = hi[(hb >= 0)]
-            heard_it = home_now[r.random(len(home_now)) < 0.75]
-            w.aware[heard_it] = np.maximum(w.aware[heard_it], 1)
-            if self.believing():                                    # "avoid the injured" isn't "aim for the head"
-                w.understands[heard_it[r.random(len(heard_it)) < 0.5]] = True
-            w.knows_bites[heard_it] = True                          # "avoid anyone who has been bitten"
-            self.log("emergency_broadcast", note="Stay indoors. Lock your doors. Avoid the injured.")
+        self.broadcasts(hi, hb)
 
         # 5) Fear.
         if len(hi):
@@ -561,7 +650,7 @@ class Sim(sound.SoundMixin, county.CountyMixin, traffic.TrafficMixin, supplies.S
         # 7) Combat and bites.
         if len(zi) and len(hi):
             self.combat(hi, zi, zd, zk, vis, night)
-            H_ = (w.state <= INFECTED); Z_ = (w.state == ZOMBIE) & ~w.restrained
+            H_ = (w.state <= INFECTED) & (w.bite_site != "mauled"); Z_ = (w.state == ZOMBIE) & ~w.restrained
             hi2, zi2 = np.flatnonzero(H_), np.flatnonzero(Z_)
             if len(hi2) != len(hi) or len(zi2) != len(zi):      # someone died or was tied up: the lookup must match the lists again
                 self._trees = (hi2, cKDTree(w.pos[hi2]) if len(hi2) else None, zi2, cKDTree(w.pos[zi2]) if len(zi2) else None)
@@ -593,6 +682,8 @@ class Sim(sound.SoundMixin, county.CountyMixin, traffic.TrafficMixin, supplies.S
         # 11) Bookkeeping.
         if t % TICKS_PER_MIN == 0:
             self.fetch_water_check(hi)
+            self.shop_check(hi)
+            self.deliver(hi)
             c = np.bincount(w.state, minlength=4)
             hb2 = w.where(hi) if len(hi) else np.zeros(0)
             east = int((w.pos[hi, 0] > w.plan["river"][1]).sum())
@@ -759,6 +850,12 @@ class Sim(sound.SoundMixin, county.CountyMixin, traffic.TrafficMixin, supplies.S
         forager = ((nerve + fit) / 2 >= SC["forager_min"]) | ~in_bld | (occ_now[np.maximum(b_now, 0)] <= 4)
         U[:, A["scavenge"]] = np.where((aware > 0) & (((food_here < 1) & (hungry > 0.5)) | thirsty) & forager,
                                        0.3 + hungry * 0.25 + thirsty * w.thirst[due] * 0.3 + nerve * 0.3 + night * skill * 0.3, -1)
+        # Panic buying, days 1-3: on the rumour, each household's errand-runner goes to an open shop and queues.
+        # Not with the dead in sight, and not once home holds 10 days per person.
+        need = w.food[w.home[due]] < 10 * w.hh_size[w.household[due]]
+        if day_f < SC["supplies"]["stock_up_days"] and self.open_shops().any():
+            U[:, A["stock_up"]] = np.where((aware > 0) & w.runner[due] & need & ~seen & (w.state[due] == HUMAN),
+                                           0.7 + (aware == 2) * 0.2 - fear * 0.6, -1)
         # No water in any building nearby: carry jugs to the river (night favours the skilled, like any run).
         U[:, A["fetch_water"]] = np.where((aware > 0) & thirsty & forager, 0.25 + w.thirst[due] * 0.4 + nerve * 0.2 + night * skill * 0.2, -1)
         U[:, A["evacuate"]] = np.where(w.knows_east[due] & ~east & (aware > 0), (0.5 + lead * 0.4 + fear * 0.3 - fam_missing * 0.4) * cert, -1)
@@ -773,6 +870,8 @@ class Sim(sound.SoundMixin, county.CountyMixin, traffic.TrafficMixin, supplies.S
         sold = w.prof[due] == "soldier"
         U[:, A["block_bridge"]] = np.where(sold & (aware > 0) & (day_f > 1.2) & (due % 3 == 0), 1.4, U[:, A["block_bridge"]])
         U[:, A["fight"]] = np.where(sold & seen, U[:, A["fight"]] + 0.6, U[:, A["fight"]])
+        carrying = (w.carry_food[due] + w.carry_water[due]) > 0       # loaded up: take it home first
+        U[:, A["shelter"]] = np.where(carrying, np.maximum(U[:, A["shelter"]], 2.0), U[:, A["shelter"]])
         U += r.normal(0, 0.05, U.shape)                     # people aren't perfectly rational
         # Commitment: once decided, people stick with it ~90 s; only panic (flee/frozen) interrupts.
         committed = w.commit_until[due] > t
@@ -799,6 +898,8 @@ class Sim(sound.SoundMixin, county.CountyMixin, traffic.TrafficMixin, supplies.S
         w.commit_until[due[changed]] = t + 45
         w.action[due] = choice
         # Targets.
+        sh = due[(choice == A["shelter"]) & (w.bunker_of[due] < 0) & ~carrying]
+        shelter_of = dict(zip(sh.tolist(), self.best_shelter(sh).tolist())) if len(sh) else {}
         for j, i in enumerate(due):
             a = choice[j]
             if a in (A["routine"], A["sleep"]):
@@ -807,7 +908,7 @@ class Sim(sound.SoundMixin, county.CountyMixin, traffic.TrafficMixin, supplies.S
                 else:
                     w.target[i] = w.home[i]
             elif a == A["shelter"]:
-                w.target[i] = w.bunker_of[i] if w.bunker_of[i] >= 0 else self.best_shelter(i)
+                w.target[i] = w.home[i] if carrying[j] else w.bunker_of[i] if w.bunker_of[i] >= 0 else shelter_of[int(i)]
                 if w.prepper[i] and i in w.names:
                     self.once(f"prep{i}", "prepper_went_below", who=i)
             elif a == A["gather"]:
@@ -816,6 +917,8 @@ class Sim(sound.SoundMixin, county.CountyMixin, traffic.TrafficMixin, supplies.S
                 w.target[i] = self.nearest_food(i)
             elif a == A["fetch_water"]:
                 w.target[i] = self.nearest_river(i)
+            elif a == A["stock_up"]:
+                w.target[i] = self.nearest_shop(i)
             elif a == A["evacuate"]:
                 w.target[i] = w.T_EVAC + int(np.argmin([abs(w.pos[i, 1] - y) for _, y in w.bridge_mid]))
             elif a == A["block_bridge"]:
@@ -829,7 +932,7 @@ class Sim(sound.SoundMixin, county.CountyMixin, traffic.TrafficMixin, supplies.S
             for L in leaders:
                 for k in ht.query_ball_point(w.pos[L], 8.0):
                     p = hi[k]
-                    if p != L and w.leader[p] < 0 and w.lead[p] < w.lead[L] and w.aware[p] > 0 and r.random() < 0.3:
+                    if p != L and w.leader[p] < 0 and w.lead[p] < w.lead[L] and w.aware[p] > 0 and self._bld[p] == self._bld[L] and r.random() < 0.3:
                         w.leader[p] = L
                         w.trust[p] = SC["trust_start"] + SC["trust_family_bonus"] * (w.household[p] == w.household[L]) + (w.lead[L] - 5) * 0.3
                         if p in w.names:
@@ -876,16 +979,23 @@ class Sim(sound.SoundMixin, county.CountyMixin, traffic.TrafficMixin, supplies.S
                     self._front[bb] = k
         return self._front[np.maximum(b, 0)]
 
-    def best_shelter(self, i):
+    def best_shelter(self, idx):
+        """Where each person in idx should shelter: near, a strong door, not broken into, home preferred.
+        All at once (one call per tick, not one per person: this was the hottest code in a busy hour)."""
         w = self.w
-        here = w.cell(w.pos[i:i + 1])[0]
-        dist = w.field[:w.nB, here[0] * w.Hd + here[1]]
+        c = w.cell(w.pos[idx])
+        dist = w.field[:w.nB, c[:, 0] * w.Hd + c[:, 1]]                        # buildings x people
         hp = w.door_hp[self.bld_door(np.arange(w.nB))]
-        score = -dist / 60 + np.minimum(hp, 400) / 200 - w.breached * 3 + (np.arange(w.nB) == w.home[i]) * 1.0
+        home = np.arange(w.nB)[:, None] == w.home[idx][None, :]
+        score = -dist / 60 + (np.minimum(hp, 400) / 200)[:, None] - (w.breached * 3)[:, None] + home * 1.0
         if not hasattr(self, "_secret"):                       # bunkers are secret; the base is miles off and fenced
             self._secret = np.array([k in ("bunker", "compound", "armory", "barracks", "hq", "motorpool") for k in w.kind])
-        score[self._secret & (np.arange(w.nB) != w.home[i])] = -1e9
-        return int(np.argmax(score))
+        score[self._secret[:, None] & ~home] = -1e9
+        day = 7 <= (self.t % TICKS_PER_DAY) / TPH < 19                  # nobody crosses the county in the dark
+        kb = w.knows_base[idx] & day
+        if kb.any():
+            score[self.hq, kb] = SC["base_bonus"] - dist[self.hq, kb] / 400       # 1 km away still beats a weak house
+        return score.argmax(0)
 
     def nearest_food(self, i):
         w = self.w
@@ -943,10 +1053,13 @@ class Sim(sound.SoundMixin, county.CountyMixin, traffic.TrafficMixin, supplies.S
                     self.log("killed_zombie", i, weapon="gun", kills=int(w.kills[i]), ammo_left=int(w.ammo[i]))
         # Grapples: the dead within 0.8 m hold on.
         # A zombie busy feeding on someone grabs nobody else (that is what gives a room time to run).
-        close = ((zd < 0.8) & (w.busy_until[zi[zk]] < t) & (w.floor[hi] == w.floor[zi[zk]]) & (w.in_car[hi] < 0)) if len(zi) else zd < 0.8
+        close = ((zd < 0.8) & (w.busy_until[zi[zk]] < t) & (w.floor[hi] == w.floor[zi[zk]]) & (w.in_car[hi] < 0)
+                 & (w.state[zi[zk]] == ZOMBIE)) if len(zi) else zd < 0.8         # not one that was just shot
         fed = set()
         for j in np.flatnonzero(close):
             i = hi[j]
+            if w.state[zi[zk[j]]] != ZOMBIE:                 # put down earlier in this loop
+                continue
             held_by = int(self._trees[3].query_ball_point(w.pos[i], 1.0, return_length=True))
             # Only people who understand what this is try to kill it; the rest try to hold it off.
             near_h = hi[self._trees[1].query_ball_point(w.pos[i], 2.0)]
@@ -970,7 +1083,7 @@ class Sim(sound.SoundMixin, county.CountyMixin, traffic.TrafficMixin, supplies.S
                 L = w.leader[i]
                 if L >= 0 and helpers and np.linalg.norm(w.pos[L] - w.pos[i]) < 2.5:
                     w.trust[i] = min(10, w.trust[i] + SC["trust_saved_by_leader"])
-                w.pos[i] += (w.pos[i] - w.pos[zi[zk[j]]]) * 0.4        # shove free
+                self.nudge(i, w.pos[i] + (w.pos[i] - w.pos[zi[zk[j]]]) * 0.4)        # shove free
                 w.fear[i] = min(1, w.fear[i] + 0.2)
                 continue
             z = int(zi[zk[j]])
@@ -982,7 +1095,7 @@ class Sim(sound.SoundMixin, county.CountyMixin, traffic.TrafficMixin, supplies.S
             w.grappled[i] = 0
             fed.add(z)
             w.busy_until[z] = t + int(r.uniform(*SC["feed_seconds"]) / DT)
-            if held_by >= SC["maul_holders"] and r.random() < SC["maul_chance"]:
+            if held_by >= SC["maul_holders"] and r.random() < SC["maul_chance"] and w.bite_site[i] != "mauled":
                 w.state[i] = INFECTED                                  # mauled; the body will get up
                 w.turn_at[i] = t + int(r.uniform(10, 60) * TICKS_PER_MIN)
                 w.bite_site[i] = "mauled"
@@ -1077,13 +1190,25 @@ class Sim(sound.SoundMixin, county.CountyMixin, traffic.TrafficMixin, supplies.S
             if cg.any():
                 go[cg] = w.v_pos[w.car_goal[hi[cg]]] - w.pos[hi[cg]]
                 stay = stay & ~cg
+            # Settled inside: each person keeps their own spot in the main room, so a building's people spread out
+            # instead of piling onto its centre point.
+            settle = stay & (tgt < w.nB) & (self._bld[hi] == tgt)
+            to_spot = np.zeros(len(hi), bool)
+            if settle.any():
+                k_ = np.flatnonzero(settle)
+                ii, rr = hi[k_], w.room_rect[tgt[k_]]
+                spot = rr[:, :2] + rr[:, 2:] * np.stack([(ii * 0.6180339) % 1, (ii * 0.4142136 + 0.5) % 1], 1)
+                to = spot - w.pos[ii]
+                far = np.linalg.norm(to, axis=1) > 1.0
+                go[k_[far]] = to[far]
+                to_spot[k_[far]] = True
             calm = stay & ((zd > 25) if len(zi) else np.ones(len(hi), bool)) & (w.state[hi] == HUMAN) & (w.in_car[hi] < 0)
             norm = np.linalg.norm(go, axis=1, keepdims=True) + 1e-6
             go = go / norm
             base = np.clip(1.45 - np.maximum(0, w.years[hi] - 50) * 0.012 - (w.years[hi] < 8) * 0.4, 0.55, 1.45)
             sprint = (fleeing | fight | (a == A["evacuate"]) | (a == A["gather"])) & (w.stamina[hi] > 0.15)
             spd = np.where(sprint, 2.4 + w.fitness[hi] * 0.26 * self.weak(hi), base)
-            spd = np.where(stay, 0.25, spd)
+            spd = np.where(stay, np.where(to_spot, 0.9, 0.25), spd)
             spd = np.where(w.state[hi] == INFECTED, spd * 0.8, spd)                  # fever
             spd = spd * (1 - 0.5 * w.injury[hi]) * (1 - 0.25 * w.fatigue[hi])
             spd = np.where(w.restrained[hi], 0.0, spd)
@@ -1146,40 +1271,66 @@ class Sim(sound.SoundMixin, county.CountyMixin, traffic.TrafficMixin, supplies.S
             np.add.at(new, pairs[:, 0], push)
             np.add.at(new, pairs[:, 1], -push)
         new = np.clip(new, 0.01, [w.Wd - 0.01, w.Hd - 0.01])
-        # Walls, water (dead only) and closed doors (dead only).
+        # Walls, water (dead only), closed doors (dead only) and bunker doors (outsiders).
+        # Every cell along the step is checked, not just the landing cell: a lunge (3 m) or sprint (10 m)
+        # per 2 s tick would otherwise step clean over a 1 m wall or a shut door.
         is_z = w.state[moving] == ZOMBIE
-        c = w.cell(new)
-        blocked = w.walls[c[:, 0], c[:, 1]]
-        did = w.door_id[c[:, 0], c[:, 1]]
-        closed = (did >= 0) & (w.door_open[np.maximum(did, 0)] < t) & (w.door_hp[np.maximum(did, 0)] > 0)
-        blocked |= is_z & (closed | w.water[c[:, 0], c[:, 1]])
-        # Living people open doors as they pass; panicking ones leave them open.
-        thru = (~is_z) & (did >= 0) & (did < len(w.door_cells) - len(w.gate_ids))
-        if thru.any():
-            pan = np.isin(w.action[moving[thru]], [A["flee"], A["frozen"]])
-            w.door_open[did[thru]] = np.maximum(w.door_open[did[thru]], t + np.where(pan, 30, 3))
         old = w.pos[moving]
+        n_doors = len(w.door_cells) - len(w.gate_ids)
         res = old.copy()
         done = np.zeros(len(moving), bool)
-        for cand in (new, np.c_[new[:, 0], old[:, 1]], np.c_[old[:, 0], new[:, 1]]):   # full move, else slide
-            cc = w.cell(cand)
-            d2 = w.door_id[cc[:, 0], cc[:, 1]]
-            cl = (d2 >= 0) & (w.door_open[np.maximum(d2, 0)] < t) & (w.door_hp[np.maximum(d2, 0)] > 0)
-            own = w.door_owner[np.maximum(d2, 0)]
-            locked_out = (~is_z) & (d2 >= 0) & (own >= 0) & (w.home[moving] != own) & (w.door_hp[np.maximum(d2, 0)] > 0)
-            ok = ~w.walls[cc[:, 0], cc[:, 1]] & ~(is_z & (cl | w.water[cc[:, 0], cc[:, 1]])) & ~locked_out & ~done
-            if locked_out.any() and t % 30 == 0:
-                for i in moving[locked_out][:3]:
-                    b_ = w.door_bld[d2[np.flatnonzero(moving == i)[0]]]
+        opened = np.full(len(moving), -1)          # last ordinary door each living person walked through
+        hit = np.full(len(moving), -1)             # flat cell where each body's full move first hit a barrier
+        walls_f, water_f, door_f = w.walls.ravel(), w.water.ravel(), w.door_id.ravel()
+        for ci, cand in enumerate((new, np.c_[new[:, 0], old[:, 1]], np.c_[old[:, 0], new[:, 1]])):   # full move, else slide
+            idx = np.flatnonzero(~done)
+            if not len(idx):
+                break
+            o, step = old[idx], cand[idx] - old[idx]
+            # Sample points under 1 m apart on each axis: no 1 m wall band can fall between two of them.
+            k = np.maximum(1, np.ceil(np.abs(step).max(1) / 0.9)).astype(np.int64)
+            K = int(k.max())
+            f = np.minimum(np.arange(1, K + 1)[None, :] / k[:, None], 1.0)          # past its own k, a row repeats the end
+            pts = o[:, None, :] + step[:, None, :] * f[:, :, None]
+            cf = (np.clip(pts[..., 0].astype(np.int64), 0, w.Wd - 1) * w.Hd
+                  + np.clip(pts[..., 1].astype(np.int64), 0, w.Hd - 1))
+            d2 = door_f[cf]
+            dz = np.maximum(d2, 0)
+            zz = is_z[idx][:, None]
+            hp = w.door_hp[dz] > 0
+            cl = (d2 >= 0) & (w.door_open[dz] < t) & hp
+            lo = ~zz & (d2 >= 0) & (w.door_owner[dz] >= 0) & (w.home[moving[idx]][:, None] != w.door_owner[dz]) & hp
+            bad = walls_f[cf] | (zz & (cl | water_f[cf])) | lo
+            anyb = bad.any(1)
+            first = bad.argmax(1)
+            rows = np.arange(len(idx))
+            if ci == 0:
+                hit[idx[anyb]] = cf[anyb, first[anyb]]
+            if t % 30 == 0:
+                for jj in np.flatnonzero(anyb & lo[rows, first])[:3]:
+                    i = moving[idx[jj]]
+                    b_ = w.door_bld[d2[jj, first[jj]]]
                     self.once(f"refused{i}_{b_}", "refused_entry", who=i, at="a prepper's bunker", note="they banged on the door; it stayed shut")
-            res[ok] = cand[ok]
-            done |= ok
+            ok = ~anyb
+            thru = ~zz & (d2 >= 0) & (d2 < n_doors)
+            door = np.where(thru.any(1), d2[rows, K - 1 - thru[:, ::-1].argmax(1)], -1)
+            res[idx[ok]] = cand[idx[ok]]
+            opened[idx[ok]] = door[ok]
+            done[idx[ok]] = True
         w.pos[moving] = res.astype(np.float32)
+        # Living people open doors as they pass; panicking ones leave them open.
+        th = opened >= 0
+        if th.any():
+            pan = np.isin(w.action[moving[th]], [A["flee"], A["frozen"]])
+            w.door_open[opened[th]] = np.maximum(w.door_open[opened[th]], t + np.where(pan, 30, 3))
+        hz = is_z & (hit >= 0)
+        hx, hy = hit[hz] // w.Hd, hit[hz] % w.Hd
         # Dead pressing on glass: remember the pane.
-        wid = w.win_id[c[:, 0], c[:, 1]]
-        self.z_at_win = wid[is_z & (wid >= 0)]
+        wid = w.win_id[hx, hy]
+        self.z_at_win = wid[wid >= 0]
         # Dead pressing on a closed door: remember which door they're at.
-        self.z_at_door = did[is_z & closed]
+        did = w.door_id[hx, hy]
+        self.z_at_door = did[(did >= 0) & (w.door_hp[np.maximum(did, 0)] > 0)]
 
     @staticmethod
     def push(n, mob, lone=None):
@@ -1224,7 +1375,8 @@ class Sim(sound.SoundMixin, county.CountyMixin, traffic.TrafficMixin, supplies.S
                         occ = int((w.where(hi) == b).sum()) if len(hi) else 0
                         self.log("breach", bid=int(b), building=w.plan["buildings"][b]["name"] or w.kind[b], building_kind=w.kind[b],
                                  bodies_at_door=int(hits[k]), people_inside=occ)
-                    elif b < 0:
+                    elif b < 0 and f"gate{k}" in self.flags:      # only a gate that was ever up can be broken
+                        self.flags.discard(f"gate{k}")
                         self.log("bridge_gate_broken", bodies=int(hits[k]))
         # Barricading: people inside with the barricade action add hp (furniture, boards).
         if len(hi):
@@ -1239,6 +1391,8 @@ class Sim(sound.SoundMixin, county.CountyMixin, traffic.TrafficMixin, supplies.S
                     pushed = getattr(self, "z_at_door", np.zeros(0)).size and (self.z_at_door == k).sum() >= SC["door_mob"]
                     gain = workers * 0.25 * skill_mult * (SC["barricade_under_attack"] if pushed else 1.0)   # hard to nail boards to a door being shoved
                     w.door_hp[k] = min(w.door_max[k] * (SC["barricade_max_x"] * skill_mult / 1.0), w.door_hp[k] + gain)
+                    if w.breached[b] and w.door_hp[k] >= w.door_max[k] and (w.door_hp[np.asarray(w.door_bld) == b] > 0).all()                             and (w.win_hp[np.asarray(w.win_bld) == b] > 0).all():                # broken glass can't be fixed
+                        w.breached[b] = False                        # retaken: every door shut and the front boarded
                     if before < w.door_max[k] * 2 <= w.door_hp[k] and (w.kind[b] != "house" or any(int(i) in w.names for i in bar[bb == b])):
                         who = [int(i) for i in bar[bb == b] if i in w.names]
                         self.log("barricaded", bid=int(b), building=w.plan["buildings"][b]["name"] or w.kind[b],
@@ -1251,6 +1405,7 @@ class Sim(sound.SoundMixin, county.CountyMixin, traffic.TrafficMixin, supplies.S
                     before = w.door_hp[g]
                     w.door_hp[g] = min(300, w.door_hp[g] + len(here) * 0.3)
                     if before < 150 <= w.door_hp[g]:
+                        self.flags.add(f"gate{g}")
                         self.log("bridge_blocked", bridge=int(gy), by=len(here))
 
     def social(self, hi):
@@ -1309,7 +1464,7 @@ class Sim(sound.SoundMixin, county.CountyMixin, traffic.TrafficMixin, supplies.S
                          family_present=int(len(fam)), witnesses=int(len(occ)))
         # Restrained dead can work loose.
         rz = np.flatnonzero(w.restrained & (w.state == ZOMBIE))
-        for z in rz[r.random(len(rz)) < SC["restraint_break_per_tick"] * 1800]:
+        for z in rz[r.random(len(rz)) < SC["restraint_break_per_hour"]]:          # ropes hold about a day and a half
             w.restrained[z] = False
             self.log("broke_free", z, note="the ropes give")
 
@@ -1341,11 +1496,11 @@ class Sim(sound.SoundMixin, county.CountyMixin, traffic.TrafficMixin, supplies.S
                 water = min(SC["supplies"]["carry_l"], w.water_l[b] - 10) if b >= 0 and not self.taps_on() else 0
                 if b >= 0 and b != w.home[i] and (w.food[b] > 5 or water > 0):
                     food = 5 if w.food[b] > 5 else 0
-                    w.food[b] -= food; w.food[w.home[i]] += food
+                    w.food[b] -= food; w.carry_food[i] += food
                     if water > 0:                                # bottles, or a dead neighbour's water heater
                         share = w.water_raw[b] / max(w.water_l[b], 1e-6)
-                        w.water_l[b] -= water; w.water_l[w.home[i]] += water
-                        w.water_raw[b] -= water * share; w.water_raw[w.home[i]] += water * share
+                        w.water_l[b] -= water; w.carry_water[i] += water
+                        w.water_raw[b] -= water * share; w.carry_raw[i] += water * share
                     w.action[i] = A["shelter"]
                     w.target[i] = w.home[i]
                     if i in w.names:
@@ -1362,7 +1517,8 @@ class Sim(sound.SoundMixin, county.CountyMixin, traffic.TrafficMixin, supplies.S
                                           "trust", "morale", "fatigue", "injury", "restrained", "discovered", "reserve", "an_pos", "an_alive", "an_owner", "seen_ticks", "fear", "stamina", "hunger", "action", "target", "leader", "grappled", "busy_until", "floor", "knows_bites", *traffic.VEHICLE_FIELDS,
                                           "kills", "zgoal", "zgoal_until", "ammo", "home", "food", "lit", "breached", "door_hp",
                                           "door_max", "door_open", "names", "win_hp",
-                                          "water_l", "water_raw", "fuel", "thirst", "sick", "boiling")}
+                                          "water_l", "water_raw", "fuel", "thirst", "sick", "boiling", "shop_t", "knows_base",
+                                          "carry_food", "carry_water", "carry_raw")}
         st.update(t=self.t, noise=self.noise, flags=self.flags, sirens=self.sirens, last_logged=self.last_logged, county=getattr(self, "county", None), rng=w.rng.bit_generator.state, roles=self.roles,
                   z_at_door=getattr(self, "z_at_door", np.zeros(0, int)), z_at_win=getattr(self, "z_at_win", np.zeros(0, int)))
         with open(os.path.join(d, f"t{self.t:08d}.pkl"), "wb") as f:

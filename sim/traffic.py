@@ -275,7 +275,7 @@ class TrafficMixin:
                         if w.v_speed[v] > 10 and self.believing() and r.random() < 0.15:            # only a hard hit crushes the skull
                             w.state[z] = DEAD; w.died_tick[z] = t
                         else:                                                  # knocked down: it gets up again
-                            w.pos[z] += np.array([-hd[j][1], hd[j][0]], np.float32) * r.choice([-1.5, 1.5])
+                            self.nudge(z, w.pos[z] + np.array([-hd[j][1], hd[j][0]], np.float32) * r.choice([-1.5, 1.5]))
                             w.busy_until[z] = t + int(r.uniform(5, 20) / DT)
                         w.v_damage[v] += 0.6
                     w.v_speed[v] *= 0.5
@@ -410,7 +410,8 @@ class TrafficMixin:
         hd = np.array([math.cos(w.v_head[v]), math.sin(w.v_head[v])])
         for k, i in enumerate(riders):
             side = 1.6 if k % 2 == 0 else -1.6
-            w.pos[i] = w.v_pos[v] + np.array([-hd[1], hd[0]]) * side + hd * (0.8 - 0.8 * (k // 2))
+            w.pos[i] = w.v_pos[v]
+            self.nudge(i, w.v_pos[v] + np.array([-hd[1], hd[0]]) * side + hd * (0.8 - 0.8 * (k // 2)))
             w.in_car[i] = -1
             if w.state[i] <= INFECTED:
                 w.action[i] = A["shelter"] if why == "arrived" else A["evacuate"]

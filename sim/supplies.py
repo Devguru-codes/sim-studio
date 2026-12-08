@@ -4,7 +4,8 @@ while their fuel lasts, and roar the whole time, so the dead come to them. Every
 (bottles, a water-heater tank); people drink 3 L a day, ration when it runs low, and die of thirst in
 about 3.5 days without it. When it's gone they carry jugs to the river; river water makes people sick
 unless someone boils it, on a fire that lights the window at night. Fridge food spoils when the power
-goes. On days 1-3 people who heard the rumour clear the shelves. Hunger, thirst and sickness make
+goes. On days 1-3 one adult from each household that heard the rumour walks to an open shop, queues,
+and carries food and water home, so the shops crowd and empty. Hunger, thirst and sickness make
 people slower and weaker. Mixed into engine.Sim; init_world() runs inside World so checkpoints carry it.
 """
 import numpy as np
@@ -15,6 +16,7 @@ HUMAN, INFECTED, ZOMBIE, DEAD, ABSENT = 0, 1, 2, 3, 4
 DT = 2.0
 TPH = int(3600 / DT)                        # ticks per hour
 SHOPS = ("store", "gas", "pharmacy", "bakery", "diner")
+OPEN_24H = ("gas",)                         # the rest open 07:00-22:00
 
 
 def init_world(w):
@@ -32,8 +34,18 @@ def init_world(w):
     w.gen = np.array([k in S["generators"] or (k == "farmhouse" and r.random() < 0.5) for k in w.kind])
     w.fuel = np.where(w.gen, [r.uniform(*S["fuel_hours"].get(k, S["fuel_hours"]["default"])) for k in w.kind], 0).astype(np.float32)
     w.well = np.array([k == "farmhouse" for k in w.kind])
+    w.runner = np.zeros(w.n, bool)              # the household's errand-runner: its first adult (18-70) in town
+    for mem in w.members.values():
+        ad = [i for i in mem if 18 <= w.years[i] <= 70 and not w.reserve[i]]
+        if ad:
+            w.runner[ad[0]] = True
+    w.hh_size = np.array([len(w.members.get(h, ())) for h in range(int(w.household.max()) + 1)])
+    w.shop_t = np.full(w.n, -1, np.int64)       # when this shopper is through the queue (-1: not queuing)
     w.thirst = np.zeros(w.n, np.float32)        # days without enough water
     w.sick = np.zeros(w.n, np.float32)          # hours of illness left
+    w.carry_food = np.zeros(w.n, np.float32)    # what someone is carrying home (person-days, litres, of which river)
+    w.carry_water = np.zeros(w.n, np.float32)
+    w.carry_raw = np.zeros(w.n, np.float32)
 
 
 class SuppliesMixin:
@@ -56,6 +68,43 @@ class SuppliesMixin:
         here = w.cell(w.pos[i:i + 1])[0]
         return w.T_RIVER + int(np.argmin(w.field[w.T_RIVER:w.T_RIVER + len(w.river_pts), here[0] * w.Hd + here[1]]))
 
+    def open_shops(self):
+        w, h = self.w, (self.t // TPH) % 24
+        return np.isin(w.kind, SHOPS) & ~w.breached & (w.food > 20) & (np.isin(w.kind, OPEN_24H) | ((h >= 7) & (h < 22)))
+
+    def nearest_shop(self, i):
+        w = self.w
+        here = w.cell(w.pos[i:i + 1])[0]
+        dist = np.where(self.open_shops(), w.field[:w.nB, here[0] * w.Hd + here[1]], np.inf)
+        return int(np.argmin(dist)) if np.isfinite(dist.min()) else int(w.home[i])
+
+    def shop_check(self, hi):
+        """Every sim minute: shoppers inside their shop queue 5-15 min, then carry food and water home."""
+        w, t, r, S = self.w, self.t, self.w.rng, SC["supplies"]
+        w.shop_t[hi[(w.shop_t[hi] >= 0) & (w.action[hi] != A["stock_up"])]] = -1     # gave up (fled, hid...)
+        sh = hi[(w.action[hi] == A["stock_up"])]
+        for i, b in zip(sh, self._bld[sh]):
+            if b != w.target[i]:
+                continue
+            if w.shop_t[i] < 0:
+                w.shop_t[i] = t + int(r.uniform(5, 15) * 60 / DT)                   # the queue
+                continue
+            if t < w.shop_t[i]:
+                continue
+            n, home = int(w.hh_size[w.household[i]]), int(w.home[i])
+            f = max(0.0, min(w.food[b] - 1, 4 * n, S["carry_days"])); wl = max(0.0, min(w.water_l[b], 12 * n, S["carry_l"] * 2))
+            w.food[b] -= f; w.carry_food[i] += f; w.water_l[b] -= wl; w.carry_water[i] += wl
+            w.shop_t[i] = -1
+            w.action[i] = A["shelter"]; w.target[i] = home; w.commit_until[i] = t + 45
+            where = w.plan["buildings"][b]["name"] or w.kind[b]
+            if i in w.names:
+                self.log("panic_buying", int(i), building=where, food_days=round(f), water_l=round(wl))
+            else:
+                self.once("panic_buying", "panic_buying", who=int(i), building=where,
+                          note="everyone heard the same rumour: water, cans, batteries")
+            if w.food[b] <= 20:
+                self.once(f"empty{b}", "shelves_empty", bid=int(b), building=where)
+
     def fetch_water_check(self, hi):
         """Every sim minute: water carriers who reached the river fill their jugs and head home."""
         w, S = self.w, SC["supplies"]
@@ -63,14 +112,24 @@ class SuppliesMixin:
         for i in fw:
             x, y = w.cell(w.pos[i:i + 1])[0]
             if w.water[max(0, x - 2):x + 3, max(0, y - 2):y + 3].any():          # w.water: the river/pond cells
-                w.water_l[w.home[i]] += S["carry_l"]
-                w.water_raw[w.home[i]] += S["carry_l"]
+                w.carry_water[i] += S["carry_l"]
+                w.carry_raw[i] += S["carry_l"]
                 w.action[i] = A["shelter"]; w.target[i] = w.home[i]
                 if i in w.names:
                     self.log("fetched_water", i, litres=S["carry_l"])
                 else:
                     self.once("first_river_water", "fetched_water", who=i, litres=S["carry_l"],
                               note="the taps are dry; the river is the only water left")
+
+    def deliver(self, hi):
+        """Every sim minute: what people carried reaches the house only when they do (die on the way: it's lost)."""
+        w = self.w
+        c = hi[((w.carry_food[hi] > 0) | (w.carry_water[hi] > 0)) & (self._bld[hi] == w.home[hi])]
+        if len(c):
+            np.add.at(w.food, w.home[c], w.carry_food[c])
+            np.add.at(w.water_l, w.home[c], w.carry_water[c])
+            np.add.at(w.water_raw, w.home[c], w.carry_raw[c])
+            w.carry_food[c] = 0; w.carry_water[c] = 0; w.carry_raw[c] = 0
 
     def supplies_hour(self, hi):
         w, t, r, S = self.w, self.t, self.w.rng, SC["supplies"]
@@ -101,24 +160,6 @@ class SuppliesMixin:
             w.food *= (1 - spoil).astype(np.float32)
             self.log("food_spoiled", bid=int(w.kind.index("store")) if "store" in w.kind else 0, person_days=round(lost),
                      note="no power for four hours: everything in the fridges is going off")
-        # Panic buying, days 1-3: households that heard the rumour clear the shelves.
-        if t < 72 * TPH:
-            shops = np.flatnonzero(np.isin(w.kind, SHOPS) & ~w.breached & (w.food > 20))
-            aware_hh = np.unique(w.household[hi[(w.aware[hi] > 0) & (w.state[hi] == HUMAN)]])
-            for hh in aware_hh[r.random(len(aware_hh)) < S["panic_buy_per_hour"]]:
-                if not len(shops):
-                    break
-                mem = w.members[int(hh)]
-                home, n = int(w.home[mem[0]]), len(mem)
-                if w.breached[home] or w.food[home] > 10 * n:
-                    continue
-                s = int(r.choice(shops))
-                f = min(w.food[s] - 1, 4 * n); wl = min(w.water_l[s], 12 * n)
-                w.food[s] -= f; w.food[home] += f; w.water_l[s] -= wl; w.water_l[home] += wl
-                self.once("panic_buying", "panic_buying", bid=s, building=w.plan["buildings"][s]["name"] or w.kind[s],
-                          note="people who heard the rumour clear the shelves: water, cans, batteries")
-                if w.food[s] <= 20:
-                    self.once(f"empty{s}", "shelves_empty", bid=s, building=w.plan["buildings"][s]["name"] or w.kind[s])
         # Drinking. Taps (and wells with power) are free; otherwise the building's stock, rationed when low.
         boiling = w.boiling
         boiling[:] = False

@@ -15,6 +15,12 @@ import engine  # noqa: E402
 H = engine.TICKS_PER_MIN * 60
 
 
+def in_walls(w):
+    """Bodies standing in a wall cell (walls must stop everyone: a step that lands in one has crossed it)."""
+    c = w.cell(w.pos[w.state <= engine.ZOMBIE])
+    return int(w.walls[c[:, 0], c[:, 1]].sum())
+
+
 def quiet_hour():
     out = tempfile.mkdtemp()
     engine.use_scenario(None)
@@ -32,6 +38,7 @@ def quiet_hour():
     for t in range(H, H + 600):
         assert sim2.t == t
         assert np.array_equal(w2.pos, truth[t]), f"replay diverged at tick {t}"
+        assert in_walls(w2) == 0, f"{in_walls(w2)} bodies inside walls at tick {t}"
         sim2.step()
     print("quiet hour: replay matches the canonical run for 600 ticks")
 
@@ -48,6 +55,7 @@ def busy_hour(run):
     sim.restore(os.path.join(run, "checkpoints", cp))
     while sim.t < t0 + 600:
         sim.step()
+        assert in_walls(sim.w) == 0, f"{in_walls(sim.w)} bodies inside walls at tick {sim.t}"
     sim.stats.flush()
     n = 0
     for l in open(os.path.join(out, "stats.csv")):

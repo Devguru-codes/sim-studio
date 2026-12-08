@@ -2,7 +2,7 @@
 that places each logged sound by its time and its distance from the camera, an ambient bed, and
 narration with Kokoro TTS (Apache-2.0, runs locally).
 """
-import json, math, os
+import bisect, json, math, os
 import numpy as np
 import soundfile as sf
 
@@ -158,6 +158,17 @@ def ambient(sec, night):
     return wind
 
 
+_log = {}
+
+
+def sound_log(run):
+    """sounds.jsonl, read once per process (a 100-day run logs ~700,000 sounds), with its ticks for bisect."""
+    if run not in _log:
+        rows = [json.loads(l) for l in open(os.path.join(run, "sounds.jsonl"))]
+        _log[run] = ([e["tick"] for e in rows], rows)
+    return _log[run]
+
+
 def mix_shot(run, t0_tick, seconds, speed, center, out_wav, dt=2.0):
     """Every logged sound in the shot's time window, placed by distance from the camera centre."""
     from sound_table import SOUND
@@ -167,12 +178,8 @@ def mix_shot(run, t0_tick, seconds, speed, center, out_wav, dt=2.0):
     t1 = t0_tick + seconds * speed / dt
     hour = (t0_tick * dt / 3600) % 24
     track += ambient(seconds, hour < 6 or hour >= 20)
-    for line in open(os.path.join(run, "sounds.jsonl")):
-        e = json.loads(line)
-        if e["tick"] < t0_tick - 2 or e["tick"] > t1:
-            if e["tick"] > t1:
-                break
-            continue
+    ticks, rows = sound_log(run)
+    for e in rows[bisect.bisect_left(ticks, t0_tick - 2):bisect.bisect_right(ticks, t1)]:
         d = max(5.0, math.hypot(e["x"] - center[0], e["y"] - center[1]))
         level = e["db"] - 20 * math.log10(d)                       # what the camera would hear
         gain = 10 ** ((level - 70) / 20)

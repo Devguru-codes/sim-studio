@@ -170,6 +170,7 @@ class PopulationMixin:
         self.turned_tick = np.full(n, -1, np.int64)
         self.aware = np.zeros(n, np.int8)               # 0 none, 1 heard, 2 saw
         self.knows_east = np.zeros(n, bool)             # knows the river stops them
+        self.knows_base = np.zeros(n, bool)             # heard the broadcast: the Guard is taking people in at the base
         self.knows_bites = np.zeros(n, bool)            # has learned that a bite turns you (nobody knows at first)
         self.understands = np.zeros(n, bool)            # knows these aren't sick people: kill, don't help
         self.seen_ticks = np.zeros(n, np.int32)
