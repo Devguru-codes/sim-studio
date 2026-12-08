@@ -34,7 +34,7 @@ VERB = {"routine": "", "flee": "RUNNING", "shelter": "SEEKING SHELTER", "barrica
 meta = json.load(open(os.path.join(a.frames, "tags.json")))
 tags, t0, dt, speed, fps = meta["tags"], meta["t0"], meta["dt"], meta["speed"], meta["fps"]
 upstairs = meta.get("upstairs", {})
-rows = list(csv.DictReader(open(os.path.join(a.run, "stats.csv"))))
+rows = list(csv.DictReader(l for l in open(os.path.join(a.run, "stats.csv")) if l.endswith("\n")))   # a running sim may be mid-line
 ticks = [int(r["tick"]) for r in rows]
 people = json.load(open(os.path.join(a.run, "people.json")))
 by_name = {v["name"]: (int(k), v["role"]) for k, v in people.items()}
@@ -48,7 +48,7 @@ nxt = np.vstack([st_w[2:], st_w[-1:]])                        # dying of thirst/
 newbite[1:] = ((st_w[:-1] == 0) & (st_w[1:] == 1) & (nxt != 2) & near[1:]).sum(1)
 burst = np.convolve(newbite, np.ones(3))[:len(newbite)]
 bites = {}                                              # id -> tick it turns (for the character card's countdown)
-for line in open(os.path.join(a.run, "events.jsonl")):
+for line in (l for l in open(os.path.join(a.run, "events.jsonl")) if l.endswith("\n")):
     e = json.loads(line)
     if e["kind"] == "bitten" and "id" in e and e["tick"] <= t0:
         bites[e["id"]] = e["tick"] + e.get("turns_in_h", 0) * 1800

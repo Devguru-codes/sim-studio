@@ -164,7 +164,7 @@ _log = {}
 def sound_log(run):
     """sounds.jsonl, read once per process (a 100-day run logs ~700,000 sounds), with its ticks for bisect."""
     if run not in _log:
-        rows = [json.loads(l) for l in open(os.path.join(run, "sounds.jsonl"))]
+        rows = [json.loads(l) for l in open(os.path.join(run, "sounds.jsonl")) if l.endswith("\n")]   # the sim may still be writing
         _log[run] = ([e["tick"] for e in rows], rows)
     return _log[run]
 

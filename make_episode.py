@@ -171,7 +171,7 @@ def youtube_kit(run, ep, norm, shots, res):
     chapters = [m for k, m in enumerate(marks) if k + 1 == len(marks) or marks[k + 1][0] - m[0] >= 10]   # YouTube: 10 s minimum
     chapters = [(0.0, chapters[0][1])] + chapters[1:] if chapters else []
     stamp = lambda t: f"{int(t // 60)}:{int(t % 60):02d}"
-    stats = [l.strip().split(",") for l in open(os.path.join(run, "stats.csv"))][1:]
+    stats = [l.strip().split(",") for l in open(os.path.join(run, "stats.csv")) if l.endswith("\n")][1:]
     start_pop, end_alive = int(stats[0][3]) + int(stats[0][4]), int(stats[-1][3]) + int(stats[-1][4])
     days = int(stats[-1][1])
     span = f"{days} day{'s' if days != 1 else ''}"

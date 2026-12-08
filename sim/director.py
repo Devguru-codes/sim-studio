@@ -104,9 +104,9 @@ def main():
     cast_ids = {int(k) for k in cast}
     named = {int(k): v["name"] for k, v in people.items()}
     named.update({int(k): v["name"] for k, v in cast.items()})
-    stats = [l.strip().split(",") for l in open(os.path.join(a.run, "stats.csv"))][1:]
+    stats = [l.strip().split(",") for l in open(os.path.join(a.run, "stats.csv")) if l.endswith("\n")][1:]   # a running sim may be mid-line
     pop = int(stats[0][3]) + int(stats[0][4]) if stats else 0
-    events = [json.loads(l) for l in open(os.path.join(a.run, "events.jsonl"))]
+    events = [json.loads(l) for l in open(os.path.join(a.run, "events.jsonl")) if l.endswith("\n")]
     sex = [p["sex"] for p in json.load(open(os.path.join(a.run, "people_all.json")))]
     t_end = events[-1]["tick"] if events else 0
     days = t_end // TPD + 1
