@@ -1,0 +1,9 @@
+# Regenerated or downloaded -- don't share (see README "What not to share")
+venv/
+models/
+runs/
+renders/
+sim/*.npy
+render/sfx/
+__pycache__/
+*.pyc

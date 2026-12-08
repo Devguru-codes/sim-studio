@@ -1,0 +1,88 @@
+# sim-studio
+
+Makes "I Simulated 100 Days of a Zombie Outbreak" style videos, start to finish, with free and open-source tools only.
+
+- **Simulation** (`sim/`): an agent simulation of the town of Greywater. About 2,600 people, each with a personality, a job, a family, a car and pets, plus a cheaper 40,000-person county model around the town. Uses numpy and scipy. A given seed always gives the same run. It saves an hourly checkpoint, so any minute of the run can be replayed exactly.
+- **Director** (`sim/director.py`): reads the run's event log and writes a shot list, with a caption and a narration line for each beat.
+- **Renderer** (`render/`): Blender 5.x (Eevee) builds the town procedurally and animates the replayed window. Pillow draws the HUD, Kokoro TTS reads the narration, sound effects are synthesized, and ffmpeg cuts the episode together.
+
+## Requirements
+
+| What | Version | Notes |
+|---|---|---|
+| Python | 3.11 | numpy 2.4 needs 3.11 or newer |
+| Blender | 5.x (made with 5.3) | https://www.blender.org/download/ |
+| ffmpeg + ffprobe | any recent | must be on PATH (Windows: `winget install Gyan.FFmpeg`) |
+| Disk | ~2 GB to install | venv ~0.3 GB, TTS models ~0.35 GB, navigation caches ~0.25 GB. Each run takes 10–70 MB, and rendered frames take a few GB per episode |
+| RAM | 8 GB minimum, 16 GB recommended | Blender renders and the simulation each want several GB. Don't run two at once on 8 GB |
+
+It was built and tested on Windows 11. The Python side is cross-platform. On macOS/Linux the HUD falls back to Pillow's built-in font when the Windows fonts are missing, and nothing beyond that has been tested there.
+
+## Setup (once)
+
+```
+python setup_env.py
+```
+
+The script creates `venv/`, installs `requirements.txt` and downloads `kokoro-v1.0.onnx` and `voices-v1.0.bin` (~350 MB, from the [kokoro-onnx releases](https://github.com/thewh1teagle/kokoro-onnx/releases/tag/model-files-v1.0)) into `models/` if they aren't there yet. It also checks that ffmpeg and Blender can be found. `make_episode.py` looks for Blender in this order: `--blender PATH`, then the `BLENDER` environment variable, then `blender` on PATH, then `C:\Program Files\Blender Foundation\Blender 5.3\blender.exe`.
+
+Activate the venv before running anything (`venv\Scripts\activate` on Windows, `source venv/bin/activate` elsewhere). Run all commands from the `sim-studio` folder.
+
+## Make an episode
+
+```
+# 1. Simulate (writes plan.json, stats.csv, events.jsonl, people*.json, outcomes.json, checkpoints/)
+python sim/engine.py --days 100 --out runs/ep1                 # [--seed 7] [--scenario my_scenario.json]
+
+# 2. (optional) Pick the 8 people with the best stories, then re-run the same seed so they get full decision logs
+python sim/cast.py --run runs/ep1                               # -> runs/ep1/cast.json   [--n 8]
+python sim/engine.py --days 100 --out runs/ep1 --cast runs/ep1/cast.json
+
+# 3. Shot list with captions and narration
+python sim/director.py --run runs/ep1                           # -> runs/ep1/episode/shots.json   [--minutes 6]
+
+# 4. Render, voice, mix and cut (resumable: finished shots are skipped)
+python make_episode.py --run runs/ep1                           # -> runs/ep1/episode/episode.mp4
+#   [--res 1280 720] [--fps 24] [--samples 16] [--only 0 3] [--blender PATH]
+```
+
+The first run of a new town computes navigation caches (`sim/navcache_*.npy`, `sim/roadcache_*.npy`) and takes longer. A 100-day run can take hours.
+
+**Keep the default seed (7).** `make_episode.py` calls `replay.py` without `--seed`, and `replay.py` defaults to 7. A run made with another seed won't replay correctly.
+
+### Tools
+
+```
+# Replay any window of a finished run with every 2-second position (what the renderer uses)
+python sim/replay.py --run runs/ep1 --day 3 --time 14:00 --minutes 5 --out runs/ep1/shots/test
+
+# Check that replays reproduce the run exactly (do this after any change to sim/)
+python -I sim/test_replay.py               # quiet hour of a fresh run (~2 min)
+python -I sim/test_replay.py runs/ep1      # busy hour from the middle of a finished run
+
+# Render a single shot by hand (see the docstring in render/render3.py for all flags)
+blender -b -P render/render3.py -- --run runs/ep1 --window runs/ep1/shots/test --out renders/test --center 300 120 --size 40
+```
+
+## Make a new concept
+
+[IDEAS.md](IDEAS.md) lists concepts with evidence from YouTube and a difficulty rating for each. The files you edit, from cheapest to most work:
+
+1. **Scenario knobs only (no code):** copy the keys you want from `SCENARIO` in `sim/engine.py` into a JSON file and pass `--scenario my.json`. Covers zombie speed, sight, turn times, door strength, food, population, broadcast timing and so on. The run saves its merged copy as `runs/X/scenario.json`, and replays use it.
+2. **Story and narration:** `BEATS` in `sim/director.py` (caption and narration template for each event kind) and the title card in `main()` ("I simulated {days} days of a zombie outbreak", "Greywater, population…"). Every new concept needs these rewritten, because the current text names Greywater and zombies. The HUD state labels (`STATE` in `render/compose.py`: ALIVE / BITTEN / TURNED / DEAD) also need new words.
+3. **The map:** `sim/town.py` (building kinds, roads, river, farms). The renderer reads the same `plan.json`, so new building kinds also need a builder in `render/buildings.py` / `render/assets.py`.
+4. **Behaviour:** states (`HUMAN, INFECTED, ZOMBIE, DEAD, ABSENT`) and `ACTIONS` in `sim/engine.py`, the utility scoring in `Sim.decide()`, and the people, jobs and pets in `sim/population.py`. Sounds go in `sim/sound.py` (and a matching synth in `render/audio.py`). Cars are in `sim/traffic.py` and the county model in `sim/county.py`.
+5. **Looks:** `render/people.py` (figures and outfits), `render/anim.py` (doors, glass, falls, muzzle flashes), `render/vehicles.py`, `render/animals.py`, and the HUD labels in `render/compose.py`.
+
+After changing anything in `sim/`, run `sim/test_replay.py`. Every shot depends on replays matching the run.
+
+## What not to share
+
+All of these are regenerated or downloaded, so don't put them in a zip or repo (see `.gitignore`):
+
+- `venv/` is created by `setup_env.py`
+- `models/` is downloaded by `setup_env.py`
+- `runs/` and `renders/` are your simulation output and frames
+- `sim/*.npy` are navigation caches, rebuilt on first run
+- `render/sfx/` holds sound effects, synthesized again on first render
+- `__pycache__/`
