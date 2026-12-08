@@ -8,7 +8,7 @@ ACTION_ROUTINE = 0
 
 
 class PopulationMixin:
-    def make_people(self, pph):
+    def make_people(self):
         r = self.rng
         B = self.plan["buildings"]
         # Households with real ages: families (parents + kids/teens), young singles and couples,

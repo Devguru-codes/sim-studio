@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Greywater - live 3D</title>
-<!-- Live 3D view of a running simulation (three.js, MIT, loaded from jsDelivr). Needs the run started with
+<!-- Live 3D view of a running simulation (three.js, MIT, in vendor/three). Needs the run started with
      --live. Serve sim-studio/ and open /live3d.html?run=runs/ep2. -->
 <style>
 :root { color-scheme: dark; --panel: #1b1b1bee; --border: #2e2e2e; --text: #efefef; --muted: #a0a0a0; }
@@ -28,9 +28,9 @@ select, button { background: #262626; color: var(--text); border: 1px solid var(
 a { color: #84b9f3; }
 </style>
 <script type="importmap">
-{ "imports": { "three": "https://cdn.jsdelivr.net/npm/three@0.170.0/build/three.module.js",
-               "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.170.0/examples/jsm/" } }
+{ "imports": { "three": "./vendor/three/three.module.js", "three/addons/controls/OrbitControls.js": "./vendor/three/OrbitControls.js" } }
 </script>
+<script src="live_common.js"></script>
 </head>
 <body>
 <div id="app"></div>
@@ -51,17 +51,10 @@ a { color: #84b9f3; }
 import * as THREE from "three";
 import { OrbitControls } from "three/addons/controls/OrbitControls.js";
 
-const RUN = new URLSearchParams(location.search).get("run") || "runs/ep3";
 document.getElementById("map").href = `map.html?run=${RUN}`;
 document.getElementById("dash").href = `dashboard.html?run=${RUN}`;
 if (window.top !== window) document.getElementById("dash").parentElement.hidden = true;   // inside the dashboard: no links back to it
-const TPD = 43200, FLOOR_H = 3.2;
-// Same colours as the video's HUD.
-const STATES = [{ name: "Alive", color: 0x3ccf6e }, { name: "Bitten", color: 0xf2a600 }, { name: "Zombie", color: 0xec4647 }, { name: "Put down", color: 0x6f6f6f }];
-const hex = c => "#" + c.toString(16).padStart(6, "0");
-const getJson = async p => { const r = await fetch(`${p}?_=${Date.now()}`, { cache: "no-store" }); if (!r.ok) throw new Error(r.status); return r.json(); };
-const simTime = t => { const d = Math.floor(t / TPD) + 1, s = (t % TPD) * 2;
-  return `Day ${d}, ${String(Math.floor(s / 3600)).padStart(2, "0")}:${String(Math.floor(s / 60) % 60).padStart(2, "0")}`; };
+const FLOOR_H = 3.2;
 
 const plan = await getJson(`${RUN}/plan.json`).catch(() => null);
 if (!plan) { document.getElementById("clock").textContent = `Can't read ${RUN}/plan.json.`; throw new Error("no plan"); }
@@ -151,12 +144,12 @@ function onFrame(l) {
     o.mat.emissive.set(night && lit.has(o.b.id) ? 0x6a4a10 : 0x000000); });
   // legend, names, follow list
   const n = [0, 0, 0, 0]; l.s.forEach(s => { if (s < 4) n[s]++; });
-  document.getElementById("legend").innerHTML = STATES.map((s, i) => `<span class="dot" style="background:${hex(s.color)}"></span><span>${s.name}</span><b>${n[i].toLocaleString("en-US")}</b>`).join("");
+  document.getElementById("legend").innerHTML = STATES.map((s, i) => `<span class="dot" style="background:${s.color}"></span><span>${s.name}</span><b>${n[i].toLocaleString("en-US")}</b>`).join("");
   for (const [id, name] of Object.entries(l.names)) {
     if (!tags[id]) { tags[id] = Object.assign(document.createElement("div"), { className: "tag" }); document.body.appendChild(tags[id]);
       followSel.add(new Option(name, id)); }
     const s = l.s[id]; tags[id].textContent = name + (s === 1 ? " (bitten)" : s === 2 ? " (turned)" : s === 3 ? " (put down)" : "");
-    tags[id].style.color = s < 4 ? hex(STATES[s].color) : "#999"; tags[id].hidden = s === 4;
+    tags[id].style.color = s < 4 ? STATES[s].color : "#999"; tags[id].hidden = s === 4;
   }
   sky(l.tick);
 }
@@ -225,7 +218,7 @@ renderer.domElement.addEventListener("pointermove", e => {
   }
   const named = Object.entries(cur.names).filter(([k]) => cur.s[k] < 4 && cur.x[k] >= b.x && cur.x[k] < b.x + b.w && cur.y[k] >= b.y && cur.y[k] < b.y + b.h).map(([, v]) => v);
   const rows = Object.keys(floors).sort((a, c) => a - c).map(f => `<div>${(b.floors || 1) > 1 ? `Floor ${+f + 1}: ` : ""}` +
-    floors[f].map((n, i) => n ? `<span class="dot" style="background:${hex(STATES[i].color)}"></span> ${n} ${STATES[i].name.toLowerCase()}` : "").filter(Boolean).join(" &nbsp;") + "</div>").join("");
+    floors[f].map((n, i) => n ? `<span class="dot" style="background:${STATES[i].color}"></span> ${n} ${STATES[i].name.toLowerCase()}` : "").filter(Boolean).join(" &nbsp;") + "</div>").join("");
   tip.innerHTML = `<b>${b.name || b.kind}</b> <span class="muted">${b.kind}${(b.floors || 1) > 1 ? `, ${b.floors} floors` : ""}${cur.breached.includes(b.id) ? ", broken into" : ""}</span>` +
     (rows || `<div class="muted">nobody inside</div>`) + (named.length ? `<div class="muted">${named.join(", ")}</div>` : "");
   tip.style.display = "block"; tip.style.left = Math.min(e.clientX + 14, innerWidth - tip.offsetWidth - 8) + "px"; tip.style.top = Math.min(e.clientY + 14, innerHeight - tip.offsetHeight - 8) + "px";

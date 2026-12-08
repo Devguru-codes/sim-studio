@@ -245,6 +245,7 @@ with a little randomness, because people aren't perfectly rational.
   | Car alarm | 98 |
   | Glass break | 90 |
   | Scream | 88 |
+  | Generator (all day and night) | 82 |
   | Door bash | 80 |
   | Running feet | 58 |
 
@@ -258,12 +259,66 @@ with a little randomness, because people aren't perfectly rational.
 - Car alarms go off when the dead bump parked cars.
 - Through traffic runs on the highway until the county knows. Some refugees arrive by car.
 
-## Food
+## Food, water and power
 
-- Each building has food measured in person-days: a house 4–15, a store 1,500–3,000, the compound 6,000–9,000.
-- Every hour, the people in a building eat 1/24 of a day each.
-- With no food, hunger grows. After about **21 days** without food a person dies, and gets up.
-- Scavengers carry 5 days of food home from other buildings.
+The numbers are in `SCENARIO["supplies"]` and the code is in [sim/supplies.py](sim/supplies.py).
+
+**Power and taps**
+- **The grid fails** between day 5 and day 9. **The taps run dry** between day 6 and day 10, once the
+  water tower is empty and the pumps have no power. The exact hour is fixed by the seed.
+- **Generators** are at the hospital, the police and fire stations, the prepper bunkers, the army base
+  and half the farms.
+  - While they have fuel and someone inside to run them, they keep the lights, the fridge and a
+    farm's well pump going.
+  - Fuel lasts 1–3 days, 3–5 days at the hospital, 4–10 days in bunkers and 2–3 weeks at the base.
+  - **Generators are loud** (82 dB, all day and all night). The dead hear them like any other sound,
+    so every running generator draws them in.
+- **Lights:** with no power, windows go dark. Only generators and cooking fires still light a window
+  at night.
+
+**Water**
+- Everyone drinks **3 L a day** from the building they're in. While the taps run, or a well has
+  power, water is free.
+- **Each building holds water:**
+
+  | Building | Water |
+  |---|---|
+  | Every home | 4–12 L of bottles per person |
+  | House | plus a 150 L water-heater tank per household |
+  | Farmhouse | plus a 200 L tank per household |
+  | Flat | plus a 60 L tank per household |
+  | Store | 3,000–6,000 L |
+  | Hospital | 2,000–4,000 L |
+  | Army base | 6,000–12,000 L |
+
+- **Rationing** (from day 3, once deliveries have stopped): when a building has less than 3 days of water, people drink half and slowly grow
+  thirsty.
+- **Thirst:** with no water, thirst grows by a day each day. After **3.5 days without water** a
+  person dies, and gets up.
+- **Supply runs** pick up water as well as food, from other buildings' bottles or a dead
+  neighbour's water heater.
+- **The river:** when no building nearby has water, the capable go to the river with jugs, 20 L a
+  trip, to one of 8 spots on the banks.
+  - River water must be boiled. If anyone in the building has skill 4 or more, or medic skill 5 or
+    more, they boil it. The fire lights the window at night, and that draws the dead.
+  - If nobody can boil it, drinking it makes people **sick** for 3–7 days, half that with a medic.
+  - Sickness kills now and then, but only the very young and the very old.
+
+**Food**
+- Each building has food measured in person-days: a home 5–14 per person, a store 1,500–3,000, the
+  army base 6,000–9,000.
+- **Panic buying, days 1–3:** households that have heard the rumour take food and water from the
+  shops (store, gas station, pharmacy, bakery, diner) until the shelves are empty.
+- **Spoiling:** 4 hours after the power goes, perishables go off wherever there's no generator. That's
+  35% of a home's food, 30% of a store's and 60–70% of a diner's or bakery's.
+- **Eating:** every hour, the people in a building eat 1/24 of a day each.
+  - From day 3, with less than 3 days left, they eat half portions. Hunger then grows slowly.
+  - With nothing left, hunger grows by a day each day. After **21 days** without food a person dies,
+    and gets up.
+
+**Weakness**
+- Hunger (up to −25% over 2 weeks), thirst (up to −50% over 3 days) and sickness (−35%) make people
+  slower when sprinting, worse at breaking free when grabbed, and quicker to lose their nerve.
 
 ## Rules for running it
 
@@ -283,4 +338,4 @@ with a little randomness, because people aren't perfectly rational.
 - A killed run (crash, closed window, `TaskStop`) can be resumed the same way. It loses at most the
   last sim hour, which gets re-simulated.
 - A finished run saves its end state, so raising `--days` with `--resume` extends it.
-- `--live` writes `live.json` (everyone's position and state) every sim minute for `live3d.html` and `map.html`. It doesn't change the run.
+- `--live` writes `live.json` (everyone's position, state and floor) every 2 sim minutes for `live3d.html` and `map.html`. It doesn't change the run.

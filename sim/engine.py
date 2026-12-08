@@ -31,6 +31,7 @@ import population  # noqa: E402
 import traffic  # noqa: E402
 import sound  # noqa: E402
 import county  # noqa: E402
+import supplies  # noqa: E402
 from sound import SOUND, SOUND_ARR  # noqa: E402
 
 # ---------------------------------------------------------------- scenario knobs (one place)
@@ -54,7 +55,7 @@ SCENARIO = {
              "church": [10, 30], "police": [20, 40], "gas": [40, 80], "fire": [20, 40], "motel": [10, 20], "restroom": [0, 1],
              "bunker": [900, 1400], "barracks": [400, 700], "hq": [300, 500], "armory": [0, 1], "motorpool": [0, 1],
              "compound": [6000, 9000], "coop": [5, 10], "default": [5, 15]},
-    "people_per_house": [2, 5], "soldiers": 40,
+    "soldiers": 40,
     "max_sirens": 2,                                     # 911 calls answered with lights and sirens
     "ambient_day": 45.0, "ambient_night": 30.0, "wall_db": 15.0, "earth_db": 25.0, "max_sounds": 600,
     "broadcast": [2, 8],                                 # day, hour of the emergency broadcast
@@ -64,6 +65,20 @@ SCENARIO = {
     "fatigue_hours": 16.0, "sleep_recovery_hours": 6.0,  # awake this long -> exhausted; this much sleep -> rested
     "injury_per_escape": 0.25, "injury_heal_per_hour": 0.02, "injury_heal_medic_per_hour": 0.06,
     "trust_start": 5.0, "trust_family_bonus": 2.0, "trust_per_hour_together": 0.15, "trust_saved_by_leader": 1.5,
+    "supplies": {                                        # water, power and what runs out (sim/supplies.py)
+        "power_out_hours": [96, 192], "taps_dry_hours": [120, 216],   # the grid goes on day 5-9, the taps on day 6-10
+        "drink_l": 3.0, "thirst_days": 3.5, "ration_days": 3, "carry_l": 20,
+        "water_l": {"store": [3000, 6000], "gas": [500, 1000], "pharmacy": [100, 300], "diner": [150, 300], "bar": [100, 200],
+                    "bakery": [50, 100], "hospital": [2000, 4000], "school": [300, 800], "police": [150, 300], "fire": [300, 600],
+                    "motel": [300, 600], "church": [50, 120], "bunker": [2000, 4000], "barracks": [4000, 8000], "hq": [1000, 2000],
+                    "compound": [6000, 12000], "barn": [400, 900], "default": [20, 60]},
+        "heater_l": {"house": 150, "farmhouse": 200, "apartment": 60},       # the water-heater tank, per household
+        "generators": ["hospital", "police", "fire", "bunker", "compound", "hq", "barracks", "armory"],   # + half the farms
+        "fuel_hours": {"hospital": [72, 120], "bunker": [100, 250], "compound": [300, 600], "hq": [300, 600], "barracks": [300, 600],
+                       "default": [24, 72]},
+        "perishable": {"house": 0.35, "apartment": 0.35, "farmhouse": 0.2, "store": 0.3, "diner": 0.6, "bakery": 0.7, "default": 0.15},
+        "ration_from_hour": 48, "panic_buy_per_hour": 0.08, "sick_per_day_raw": 0.5, "sick_hours": [72, 168], "sick_death_per_hour": 0.0005,
+    },
     "disbelief_hours": 48, "understand_seen_s": 300,   # nobody grasps what the dead are before this; then 5 min of watching one
     "trust_leave_below": 2.5, "discovery_per_hour": 0.15, "restraint_break_per_tick": 0.004,                 # shop windows: hits to break (per body per 2 s tick)
 }
@@ -79,7 +94,7 @@ def load_scenario(path=None):
                 else:
                     a[k] = v
         merge(sc, json.load(open(path)))
-    population.SC = sound.SC = county.SC = traffic.SC = sc
+    population.SC = sound.SC = county.SC = traffic.SC = supplies.SC = sc
     return sc
 
 
@@ -91,7 +106,7 @@ TICKS_PER_DAY = 24 * 60 * TICKS_PER_MIN
 HUMAN, INFECTED, ZOMBIE, DEAD, ABSENT = 0, 1, 2, 3, 4      # ABSENT: off-map reserve (county arrivals)
 MILITARY = ("compound", "hq", "barracks", "armory", "motorpool")
 ACTIONS = ["routine", "flee", "shelter", "barricade", "fight", "gather", "scavenge", "evacuate", "hide", "help", "frozen",
-           "block_bridge", "sleep"]
+           "block_bridge", "sleep", "fetch_water"]
 A = {n: i for i, n in enumerate(ACTIONS)}
 NB = np.array([(1, 0), (-1, 0), (0, 1), (0, -1), (1, 1), (1, -1), (-1, 1), (-1, -1)])
 FIRST = ["Dana", "Vince", "Eli", "Tessa", "Cole", "Marcus", "Ruth", "Ingrid", "Owen", "Priya", "Hank", "June",
@@ -138,8 +153,7 @@ class FieldView:
 
 # ---------------------------------------------------------------- world
 class World(population.PopulationMixin):
-    def __init__(self, seed, people_per_house=None):
-        people_per_house = people_per_house or tuple(SC["people_per_house"])
+    def __init__(self, seed):
         self.rng = np.random.default_rng(seed)
         self.plan = town.Plan(seed).generate().to_dict()
         self.walls, self.water, self.inside, self.doorgrid = town.rasterize(self.plan)
@@ -163,11 +177,16 @@ class World(population.PopulationMixin):
         # Extra nav targets: the two bridges' east ends (evacuation) and centres (blockades).
         br = self.plan["bridges"]
         self.bridge_mid = [(b["x"] + b["w"] // 2, b["y"] + b["h"] // 2) for b in br]
-        targets = self.anchor + [(b["x"] + b["w"] + 3, b["y"] + b["h"] // 2) for b in br] + self.bridge_mid
+        # ...and spots on both river banks, for people carrying water home.
+        rx0, rx1 = self.plan["river"]
+        self.river_pts = [(x, next(yy for yy in range(y, self.Hd) if not self.walls[x, yy] and not self.water[x, yy]))
+                          for x in (rx0 - 2, rx1 + 2) for y in (40, 200, 300, 470)]
+        targets = self.anchor + [(b["x"] + b["w"] + 3, b["y"] + b["h"] // 2) for b in br] + self.bridge_mid + self.river_pts
         self.T_EVAC = self.nB
         self.T_BRIDGE = self.nB + len(br)
+        self.T_RIVER = self.nB + 2 * len(br)
         import hashlib
-        key = hashlib.md5(json.dumps(self.plan, sort_keys=True).encode()).hexdigest()[:10]
+        key = hashlib.md5((json.dumps(self.plan, sort_keys=True) + json.dumps(targets)).encode()).hexdigest()[:10]
         cache = os.path.join(os.path.dirname(os.path.abspath(__file__)), f"navcache_{seed}_{key}.npy")
         if os.path.exists(cache):
             self.field = FieldView(np.load(cache))
@@ -213,7 +232,7 @@ class World(population.PopulationMixin):
         self.food = np.array([self.rng.uniform(*SC["food"].get(k, SC["food"]["default"])) for k in self.kind], np.float32)
         self.lit = np.zeros(self.nB, bool)
         self.breached = np.zeros(self.nB, bool)
-        self.make_people(people_per_house)
+        self.make_people()
         n = self.n
         self.trust = np.full(n, SC["trust_start"], np.float32)    # trust in the group leader (0-10)
         self.morale = np.full(n, 0.6, np.float32)                  # how the person's group feels (0-1)
@@ -230,6 +249,7 @@ class World(population.PopulationMixin):
         for b in range(self.nB):                         # a household keeps 5-14 days of food per person
             if self.kind[b] in ("house", "farmhouse", "apartment"):
                 self.food[b] = max(1, (self.home == b).sum()) * self.rng.uniform(5, 14)
+        supplies.init_world(self)
         traffic.make_vehicles(self)
 
     # ------------------------------------------------------------ helpers
@@ -246,9 +266,10 @@ class World(population.PopulationMixin):
 
 # ---------------------------------------------------------------- simulation
 traffic.nav_fields, traffic.FieldView, traffic.A = nav_fields, FieldView, A
+supplies.A = A
 
 
-class Sim(sound.SoundMixin, county.CountyMixin, traffic.TrafficMixin):
+class Sim(sound.SoundMixin, county.CountyMixin, traffic.TrafficMixin, supplies.SuppliesMixin):
     def __init__(self, world, out, characters):
         self.w = world
         self.out = out
@@ -258,7 +279,7 @@ class Sim(sound.SoundMixin, county.CountyMixin, traffic.TrafficMixin):
         self.events = open(os.path.join(out, "events.jsonl"), "a")
         self.stats = open(os.path.join(out, "stats.csv"), "a")
         if os.path.getsize(os.path.join(out, "stats.csv")) == 0:
-            self.stats.write("tick,day,hour,human,infected,zombie,dead,aware,in_buildings,east_side,barricaded,county_alive,county_zombie,county_dead\n")
+            self.stats.write("tick,day,hour,human,infected,zombie,dead,aware,in_buildings,east_side,barricaded,county_alive,county_zombie,county_dead,thirsty,sick,power,taps\n")
         self.flags = set()
         self.sirens = 0
         self.last_logged = {}
@@ -565,18 +586,21 @@ class Sim(sound.SoundMixin, county.CountyMixin, traffic.TrafficMixin):
         # 10) Food, hunger, stamina.
         if t % (TICKS_PER_MIN * 60) == 0:
             self.eat(hi)
+            self.supplies_hour(hi)
             self.social(hi)
             self.county_hour(hi)
 
         # 11) Bookkeeping.
         if t % TICKS_PER_MIN == 0:
+            self.fetch_water_check(hi)
             c = np.bincount(w.state, minlength=4)
             hb2 = w.where(hi) if len(hi) else np.zeros(0)
             east = int((w.pos[hi, 0] > w.plan["river"][1]).sum())
             d, tm = self.clock()
             barr = int((w.door_hp > w.door_max * 1.5).sum())
             self.stats.write(f"{t},{d},{hour:.3f},{c[0]},{c[1]},{c[2]},{c[3]},{int((w.aware > 0).sum())},"
-                             f"{int((hb2 >= 0).sum())},{east},{barr},{','.join(map(str, self.county_totals()))}\n")
+                             f"{int((hb2 >= 0).sum())},{east},{barr},{','.join(map(str, self.county_totals()))},"
+                             f"{int((w.thirst[hi] >= 1).sum())},{int((w.sick[hi] > 0).sum())},{int(t < w.t_power)},{int(self.taps_on())}\n")
             if c[0] + c[1] == 0:
                 self.once("end", "end", note="no one left alive")
         if t % TICKS_PER_DAY == TICKS_PER_DAY - 1:
@@ -674,8 +698,9 @@ class Sim(sound.SoundMixin, county.CountyMixin, traffic.TrafficMixin):
         b_now = hb[pos_in_hi]
         d_z = zd[pos_in_hi]
         seen = vis[pos_in_hi]
-        nerve = np.clip(w.nerve[due] - w.fatigue[due] * 3 + (w.morale[due] - 0.5) * 2, 1, 10) / 10   # tired, low-morale people crack
-        fit, skill = w.fitness[due] * (1 - w.injury[due] * 0.5) / 10, w.skill[due] / 10
+        weak = self.weak(due)                                                  # hungry, thirsty, sick
+        nerve = np.clip(w.nerve[due] - w.fatigue[due] * 3 + (w.morale[due] - 0.5) * 2 - (1 - weak) * 4, 1, 10) / 10   # tired, low-morale, weak people crack
+        fit, skill = w.fitness[due] * (1 - w.injury[due] * 0.5) * weak / 10, w.skill[due] / 10
         emp, lead = w.empathy[due] / 10, w.lead[due] / 10
         # Training: soldiers, police, veterans and hunters feel it, but it doesn't run them.
         trained = np.isin(w.prof[due], ["soldier", "police", "veteran", "hunter"])
@@ -702,6 +727,10 @@ class Sim(sound.SoundMixin, county.CountyMixin, traffic.TrafficMixin):
         fam_missing = (aware > 0) & (mn[hh] != mx[hh])
         fam_target = np.where(fam_missing, w.home[due], -1)                # meet at home
         food_here = np.where(in_bld, w.food[np.maximum(b_now, 0)], 0)
+        occ_now = np.bincount(self._bld[hi][self._bld[hi] >= 0], minlength=w.nB)         # people outside are in no building
+        dry = ~self.taps_on() & ~(w.well & self.powered(occ_now > 0))[np.maximum(b_now, 0)]       # no tap or working well here
+        water_here = np.where(in_bld, w.water_l[np.maximum(b_now, 0)] / np.maximum(1, occ_now[np.maximum(b_now, 0)]), 0)
+        thirsty = dry & (w.thirst[due] > 0.3) & (water_here < 1)
         hungry = w.hunger[due]
         east = w.pos[due, 0] > w.plan["river"][1]
         panic_th = 0.35 + nerve * 0.5
@@ -727,9 +756,11 @@ class Sim(sound.SoundMixin, county.CountyMixin, traffic.TrafficMixin):
         cert = np.where((aware == 2) | und, 1.0, SC["rumour_certainty"])
         U[:, A["gather"]] = np.where(fam_missing & (aware > 0), (0.5 + emp * 0.7 - fear * 0.4) * cert, -1)
         # Supply runs: in a group, only the capable few go out; everyone else rations and waits.
-        occ_n = np.bincount(np.maximum(self._bld[hi], 0), minlength=w.nB)
-        forager = ((nerve + fit) / 2 >= SC["forager_min"]) | ~in_bld | (occ_n[np.maximum(b_now, 0)] <= 4)
-        U[:, A["scavenge"]] = np.where((aware > 0) & (food_here < 1) & (hungry > 0.5) & forager, 0.3 + hungry * 0.25 + nerve * 0.3 + night * skill * 0.3, -1)
+        forager = ((nerve + fit) / 2 >= SC["forager_min"]) | ~in_bld | (occ_now[np.maximum(b_now, 0)] <= 4)
+        U[:, A["scavenge"]] = np.where((aware > 0) & (((food_here < 1) & (hungry > 0.5)) | thirsty) & forager,
+                                       0.3 + hungry * 0.25 + thirsty * w.thirst[due] * 0.3 + nerve * 0.3 + night * skill * 0.3, -1)
+        # No water in any building nearby: carry jugs to the river (night favours the skilled, like any run).
+        U[:, A["fetch_water"]] = np.where((aware > 0) & thirsty & forager, 0.25 + w.thirst[due] * 0.4 + nerve * 0.2 + night * skill * 0.2, -1)
         U[:, A["evacuate"]] = np.where(w.knows_east[due] & ~east & (aware > 0), (0.5 + lead * 0.4 + fear * 0.3 - fam_missing * 0.4) * cert, -1)
         U[:, A["hide"]] = np.where(in_bld & (aware > 0) & (n_zclose > 0), (1 - nerve) * 0.8 + fear * 0.4, -1)
         U[:, A["frozen"]] = np.where(seen & (fear > panic_th), (fear - panic_th) * 3 * (1 - nerve), -1)
@@ -783,6 +814,8 @@ class Sim(sound.SoundMixin, county.CountyMixin, traffic.TrafficMixin):
                 w.target[i] = fam_target[j] if fam_target[j] >= 0 else w.home[i]
             elif a == A["scavenge"]:
                 w.target[i] = self.nearest_food(i)
+            elif a == A["fetch_water"]:
+                w.target[i] = self.nearest_river(i)
             elif a == A["evacuate"]:
                 w.target[i] = w.T_EVAC + int(np.argmin([abs(w.pos[i, 1] - y) for _, y in w.bridge_mid]))
             elif a == A["block_bridge"]:
@@ -805,6 +838,8 @@ class Sim(sound.SoundMixin, county.CountyMixin, traffic.TrafficMixin):
         b_lit = b_now[(b_now >= 0)]
         careful = (aware > 0) & (skill + nerve > 1.0) & (day_f > 1.5)
         w.lit[b_now[(b_now >= 0) & ~careful]] = night
+        if self.t >= w.t_power:                                  # no grid: only generators and cooking fires give light
+            w.lit &= (w.gen & (w.fuel > 0)) | w.boiling
         w.lit[b_now[(b_now >= 0) & careful]] = False
 
     def why(self, i, a, fear, dz, nz, food, fam):
@@ -856,7 +891,10 @@ class Sim(sound.SoundMixin, county.CountyMixin, traffic.TrafficMixin):
         w = self.w
         here = w.cell(w.pos[i:i + 1])[0]
         dist = w.field[:w.nB, here[0] * w.Hd + here[1]]
-        score = np.where(w.food > 5, -dist / 100 + np.log1p(w.food) / 5 - w.breached * 2, -1e9)
+        thirsty = not self.taps_on() and w.thirst[i] > 0.3
+        has = (w.food > 5) | (thirsty & (w.water_l > 30))                     # what this person is short of
+        score = np.where(has, -dist / 100 + np.log1p(w.food + thirsty * w.water_l) / 5 - w.breached * 2, -1e9)
+        score[w.home[i]] = -1e9                                                # not home: that's where it ran out
         return int(np.argmax(score))
 
     def update_floors(self, hi, zi):
@@ -924,7 +962,7 @@ class Sim(sound.SoundMixin, county.CountyMixin, traffic.TrafficMixin):
                             self.log("killed_zombie", i, weapon="hands/tools", kills=int(w.kills[i]), helpers=helpers)
                         continue
             E = SC["escape"]
-            escape = E["base"] + w.fitness[i] * E["fitness"] + w.stamina[i] * E["stamina"] - (held_by - 1) * E["per_extra_holder"] + helpers * E["per_helper"]
+            escape = E["base"] + w.fitness[i] * self.weak(np.array([i]))[0] * E["fitness"] + w.stamina[i] * E["stamina"] - (held_by - 1) * E["per_extra_holder"] + helpers * E["per_helper"]
             if r.random() < escape:
                 w.grappled[i] = 0
                 w.close_calls[i] += 1
@@ -968,8 +1006,8 @@ class Sim(sound.SoundMixin, county.CountyMixin, traffic.TrafficMixin):
                     if lived:
                         w.fitness[i] = max(1, w.fitness[i] - 3)
                         w.injury[i] = 1.0
-                    else:                                  # died of shock: the body gets up (only the head keeps them down)
-                        w.state[i] = INFECTED; w.turn_at[i] = t + int(r.integers(2, 10)) * TICKS_PER_MIN
+                    else:                                  # died of shock: the body gets up next tick (only the head keeps them down)
+                        self.dies(i)
                     self.log("amputation", i, site=str(site), by=w.names.get(m, f"#{m}"), medic_skill=int(w.medic[m]),
                              survived=bool(lived))
                     continue
@@ -1044,7 +1082,7 @@ class Sim(sound.SoundMixin, county.CountyMixin, traffic.TrafficMixin):
             go = go / norm
             base = np.clip(1.45 - np.maximum(0, w.years[hi] - 50) * 0.012 - (w.years[hi] < 8) * 0.4, 0.55, 1.45)
             sprint = (fleeing | fight | (a == A["evacuate"]) | (a == A["gather"])) & (w.stamina[hi] > 0.15)
-            spd = np.where(sprint, 2.4 + w.fitness[hi] * 0.26, base)
+            spd = np.where(sprint, 2.4 + w.fitness[hi] * 0.26 * self.weak(hi), base)
             spd = np.where(stay, 0.25, spd)
             spd = np.where(w.state[hi] == INFECTED, spd * 0.8, spd)                  # fever
             spd = spd * (1 - 0.5 * w.injury[hi]) * (1 - 0.25 * w.fatigue[hi])
@@ -1281,31 +1319,37 @@ class Sim(sound.SoundMixin, county.CountyMixin, traffic.TrafficMixin):
         for b in np.unique(hb):
             ppl = hi[hb == b]
             if b >= 0 and w.food[b] > 0:
-                need = len(ppl) / 24
+                ration = (self.t >= SC["supplies"]["ration_from_hour"] * 1800                  # once deliveries have stopped:
+                          and w.food[b] < len(ppl) * SC["supplies"]["ration_days"])            # half portions, twice as long
+                need = len(ppl) / 24 * (0.5 if ration else 1)
                 w.food[b] = max(0, w.food[b] - need)
-                w.hunger[ppl] = np.maximum(0, w.hunger[ppl] - 1 / 24)
+                w.hunger[ppl] = np.maximum(0, w.hunger[ppl] + (0.5 if ration else -1) / 24)
+                if ration:
+                    self.once(f"ration_f{b}", "rationing", bid=int(b), building=w.plan["buildings"][b]["name"] or w.kind[b],
+                              people=len(ppl), what="food")
                 if w.food[b] == 0:
                     self.log("food_ran_out", bid=int(b), building=w.plan["buildings"][b]["name"] or w.kind[b], people=len(ppl))
             else:
                 w.hunger[ppl] += 1 / 24
         starving = hi[w.hunger[hi] > 21]
-        w.state[starving] = INFECTED                                  # the dead get up, whatever killed them
-        w.turn_at[starving] = self.t + (r_ := self.w.rng).integers(5, 30, len(starving)) * TICKS_PER_MIN
-        for i in starving:
-            if i in w.names:
-                self.log("starved", i)
+        self.dies(starving, "starved")                                # the dead get up, whatever killed them
         # Scavengers carry food home.
         sc = hi[(w.action[hi] == A["scavenge"])]
         if len(sc):
             sb = w.where(sc)
             for i, b in zip(sc, sb):
-                if b >= 0 and b != w.home[i] and w.food[b] > 5:
-                    w.food[b] -= 5
-                    w.food[w.home[i]] += 5
+                water = min(SC["supplies"]["carry_l"], w.water_l[b] - 10) if b >= 0 and not self.taps_on() else 0
+                if b >= 0 and b != w.home[i] and (w.food[b] > 5 or water > 0):
+                    food = 5 if w.food[b] > 5 else 0
+                    w.food[b] -= food; w.food[w.home[i]] += food
+                    if water > 0:                                # bottles, or a dead neighbour's water heater
+                        share = w.water_raw[b] / max(w.water_l[b], 1e-6)
+                        w.water_l[b] -= water; w.water_l[w.home[i]] += water
+                        w.water_raw[b] -= water * share; w.water_raw[w.home[i]] += water * share
                     w.action[i] = A["shelter"]
                     w.target[i] = w.home[i]
                     if i in w.names:
-                        self.log("scavenged", i, building=w.plan["buildings"][b]["name"] or w.kind[b], carried_days=5)
+                        self.log("scavenged", i, building=w.plan["buildings"][b]["name"] or w.kind[b], carried_days=food, water_l=round(float(water)))
 
     # ---- checkpoints
     def checkpoint(self):
@@ -1317,8 +1361,9 @@ class Sim(sound.SoundMixin, county.CountyMixin, traffic.TrafficMixin):
                                           "knows_east", "understands", "commit_until", "weapon", "fitness", "close_calls", "bitten_tick", "died_tick",
                                           "trust", "morale", "fatigue", "injury", "restrained", "discovered", "reserve", "an_pos", "an_alive", "an_owner", "seen_ticks", "fear", "stamina", "hunger", "action", "target", "leader", "grappled", "busy_until", "floor", "knows_bites", *traffic.VEHICLE_FIELDS,
                                           "kills", "zgoal", "zgoal_until", "ammo", "home", "food", "lit", "breached", "door_hp",
-                                          "door_max", "door_open", "names", "win_hp")}
-        st.update(t=self.t, noise=self.noise, flags=self.flags, sirens=self.sirens, county=getattr(self, "county", None), rng=w.rng.bit_generator.state, roles=self.roles,
+                                          "door_max", "door_open", "names", "win_hp",
+                                          "water_l", "water_raw", "fuel", "thirst", "sick", "boiling")}
+        st.update(t=self.t, noise=self.noise, flags=self.flags, sirens=self.sirens, last_logged=self.last_logged, county=getattr(self, "county", None), rng=w.rng.bit_generator.state, roles=self.roles,
                   z_at_door=getattr(self, "z_at_door", np.zeros(0, int)), z_at_win=getattr(self, "z_at_win", np.zeros(0, int)))
         with open(os.path.join(d, f"t{self.t:08d}.pkl"), "wb") as f:
             pickle.dump(st, f)
@@ -1335,6 +1380,8 @@ class Sim(sound.SoundMixin, county.CountyMixin, traffic.TrafficMixin):
                 self.flags = v
             elif k == "sirens":
                 self.sirens = v
+            elif k == "last_logged":                 # when each named person's decisions were last logged
+                self.last_logged = v
             elif k == "county":
                 if v is not None:
                     self.county = v
@@ -1360,6 +1407,25 @@ def use_scenario(path=None):
     return SC
 
 
+def code_version():
+    """Fingerprint of the simulation code (comments and layout don't count): a run only replays or resumes
+    under the code that made it."""
+    import ast, hashlib
+    h = hashlib.md5()
+    for m in ("engine", "town", "population", "traffic", "sound", "county", "supplies"):
+        h.update(ast.dump(ast.parse(open(os.path.join(os.path.dirname(os.path.abspath(__file__)), m + ".py"), encoding="utf-8").read())).encode())
+    return h.hexdigest()[:12]
+
+
+def check_code(run):
+    """Stop if `run` was made by different simulation code: its replays would not match what happened."""
+    p = os.path.join(run, "scenario.json")
+    made = json.load(open(p)).get("code_version") if os.path.exists(p) else None
+    if made != code_version():
+        sys.exit(f"{run} was made by {'different' if made else 'older'} simulation code, so replaying or resuming it would not "
+                 "match the run. Re-run it, or check out the commit that made it.")
+
+
 def build(seed, out, roles=None, cast=None):
     os.makedirs(out, exist_ok=True)
     w = World(seed)
@@ -1373,7 +1439,7 @@ def build(seed, out, roles=None, cast=None):
             s.roles[int(k)] = v["role"]
         s.write_people()
     json.dump(w.plan, open(os.path.join(out, "plan.json"), "w"))
-    json.dump(SC, open(os.path.join(out, "scenario.json"), "w"), indent=1)
+    json.dump({**SC, "code_version": code_version()}, open(os.path.join(out, "scenario.json"), "w"), indent=1)
     return s
 
 
@@ -1428,7 +1494,7 @@ if __name__ == "__main__":
     ap.add_argument("--scenario", default=None, help="JSON file overriding SCENARIO knobs")
     ap.add_argument("--cast", default=None, help="cast.json from cast.py (names only; same story)")
     ap.add_argument("--resume", action="store_true", help="continue the run in --out from its last checkpoint")
-    ap.add_argument("--live", action="store_true", help="write live.json every sim minute for the live map (map.html)")
+    ap.add_argument("--live", action="store_true", help="write live.json every 2 sim minutes for live3d.html and map.html")
     ap.add_argument("--save", action="store_true", help="ask the run writing to --out to save and stop (continue it with --resume)")
     a = ap.parse_args()
     stop_file = os.path.join(a.out, "SAVE_AND_STOP")
@@ -1441,17 +1507,20 @@ if __name__ == "__main__":
         cps = sorted(glob.glob(os.path.join(a.out, "checkpoints", "t*.pkl")))
         if not cps:
             sys.exit(f"nothing to resume: no checkpoints in {a.out}")
-        saved = os.path.join(a.out, "scenario.json")
-        use_scenario(a.scenario or (saved if os.path.exists(saved) else None))
+        if a.scenario:
+            sys.exit("--resume continues with the run's own scenario.json; start a new run to change settings")
+        check_code(a.out)
+        use_scenario(os.path.join(a.out, "scenario.json"))
         t_cp = int(os.path.basename(cps[-1])[1:9])
-        for f in ("events.jsonl", "stats.csv", "sounds.jsonl"):
+        for f in ("events.jsonl", "stats.csv", "sounds.jsonl", "progress.csv"):
             trim_log(os.path.join(a.out, f), t_cp)       # drop what the stopped run wrote after its last checkpoint
         sim = Sim(World(a.seed), a.out, None)
         sim.restore(cps[-1])
+        sim.write_people()                                   # building the world rewrote it with the default cast
         print(f"resumed {a.out} at day {sim.clock()[0]} {sim.clock()[1]}")
     else:
         use_scenario(a.scenario)
-        for f in ("events.jsonl", "stats.csv", "sounds.jsonl"):
+        for f in ("events.jsonl", "stats.csv", "sounds.jsonl", "progress.csv"):
             p = os.path.join(a.out, f)
             if os.path.exists(p):
                 os.remove(p)
@@ -1463,7 +1532,9 @@ if __name__ == "__main__":
     while sim.t < end:
         if sim.t % (TICKS_PER_MIN * 60) == 0:
             sim.checkpoint()
-        if a.live and sim.t % TICKS_PER_MIN == 0:
+            with open(os.path.join(a.out, "progress.csv"), "a") as f:          # real time per sim hour, for the dashboard's ETA
+                f.write(("tick,unix_time\n" if f.tell() == 0 else "") + f"{sim.t},{time.time():.0f}\n")
+        if a.live and sim.t % (2 * TICKS_PER_MIN) == 0:
             write_live(sim, os.path.join(a.out, "live.json"))
         if sim.t % TICKS_PER_MIN == 0 and os.path.exists(stop_file):
             os.remove(stop_file)

@@ -11,7 +11,7 @@
   color-scheme: light;
   --surface-0: #f6f6f4; --surface-1: #ffffff; --border: #e3e3e0;
   --text-primary: #191919; --text-secondary: #666666; --grid: #ececec; --axis: #bdbdbd;
-  --series-1: #257de0; --series-2: #f47230; --series-3: #00b894; --series-4: #f2a600;
+  --series-1: #257de0;
   --warn-bg: #fff4d6; --warn-text: #6b4a00;
 }
 @media (prefers-color-scheme: dark) {
@@ -19,7 +19,7 @@
     color-scheme: dark;
     --surface-0: #111111; --surface-1: #191919; --border: #2c2c2c;
     --text-primary: #efefef; --text-secondary: #9c9c9c; --grid: #262626; --axis: #4a4a4a;
-    --series-1: #338ced; --series-2: #e76624; --series-3: #00a888; --series-4: #d28e05;
+    --series-1: #338ced;
     --warn-bg: #3a2f10; --warn-text: #f3d68a;
   }
 }
@@ -119,33 +119,19 @@ th { color: var(--text-secondary); font-weight: 500; }
     </div>
   </div>
 
-  <div class="grid3">
+  <div class="grid3" id="resCards" hidden>
     <div class="card"><h2>Simulation RAM (MB)</h2><div class="chart" id="ramChart"></div></div>
     <div class="card"><h2>Run folder on disk (MB)</h2><div class="chart" id="diskChart"></div></div>
     <div class="card"><h2>Laptop free RAM (GB)</h2><div class="chart" id="freeChart"></div></div>
   </div>
 </div>
 
+<script src="live_common.js"></script>
 <script>
-const RUN = new URLSearchParams(location.search).get("run") || "runs/ep3";
 const DAYS = +(new URLSearchParams(location.search).get("days") || 100);
-const TPD = 43200;                                   // ticks per sim day (2 s ticks)
-const SERIES = [
-  { key: "human", name: "Alive", color: "--series-1" },
-  { key: "infected", name: "Bitten", color: "--series-2" },
-  { key: "zombie", name: "Zombies", color: "--series-3" },
-  { key: "dead", name: "Put down", color: "--series-4" },
-];
 const css = v => getComputedStyle(document.querySelector(".viz-root")).getPropertyValue(v).trim();
+const col = c => c.startsWith("--") ? css(c) : c;
 const fmt = n => Math.round(n).toLocaleString("en-US");
-const simTime = tick => { const d = Math.floor(tick / TPD) + 1, s = (tick % TPD) * 2;
-  return `Day ${d} ${String(Math.floor(s / 3600)).padStart(2, "0")}:${String(Math.floor(s / 60) % 60).padStart(2, "0")}`; };
-
-async function get(path) {
-  const r = await fetch(`${path}?_=${Date.now()}`, { cache: "no-store" });
-  if (!r.ok) throw new Error(`${path}: ${r.status}`);
-  return r.text();
-}
 function parseCsv(text) {
   const lines = text.replace(/^﻿/, "").trim().split(/\r?\n/);
   const head = lines.shift().split(",");
@@ -169,9 +155,9 @@ function lineChart(el, rows, x, series, { h = 220, xFmt, yFmt = fmt, xTicks } = 
     svg += `<text x="${X(v)}" y="${H - 6}" text-anchor="middle">${xFmt ? xFmt(v) : v}</text>`);
   svg += `<line x1="${m.l}" x2="${W - m.r}" y1="${H - m.b}" y2="${H - m.b}" stroke="${css("--axis")}"/>`;
   series.forEach(s => { const d = rows.map((r, i) => `${i ? "L" : "M"}${X(xs[i]).toFixed(1)},${Y(r[s.key]).toFixed(1)}`).join("");
-    svg += `<path d="${d}" fill="none" stroke="${css(s.color)}" stroke-width="2" stroke-linejoin="round" stroke-linecap="round"/>`; });
+    svg += `<path d="${d}" fill="none" stroke="${col(s.color)}" stroke-width="2" stroke-linejoin="round" stroke-linecap="round"/>`; });
   svg += `<line class="xh" y1="${m.t}" y2="${H - m.b}" stroke="${css("--axis")}" visibility="hidden"/>`;
-  series.forEach(s => svg += `<circle class="dot" r="4" fill="${css(s.color)}" stroke="${css("--surface-1")}" stroke-width="2" visibility="hidden"/>`);
+  series.forEach(s => svg += `<circle class="dot" r="4" fill="${col(s.color)}" stroke="${css("--surface-1")}" stroke-width="2" visibility="hidden"/>`);
   svg += `<rect x="${m.l}" y="0" width="${W - m.l - m.r}" height="${H}" fill="transparent"/></svg><div class="tip"></div>`;
   el.innerHTML = svg;
   const S = el.querySelector("svg"), tip = el.querySelector(".tip"), xh = el.querySelector(".xh"), dots = el.querySelectorAll(".dot");
@@ -185,7 +171,7 @@ function lineChart(el, rows, x, series, { h = 220, xFmt, yFmt = fmt, xTicks } = 
     xh.setAttribute("x1", cx); xh.setAttribute("x2", cx); xh.setAttribute("visibility", "visible");
     series.forEach((s, k) => { dots[k].setAttribute("cx", cx); dots[k].setAttribute("cy", Y(r[s.key])); dots[k].setAttribute("visibility", "visible"); });
     tip.innerHTML = `<div class="sub" style="margin-bottom:4px">${xFmt ? xFmt(xs[i], true) : xs[i]}</div>` +
-      series.map(s => `<div class="row"><span class="swatch" style="background:${css(s.color)}"></span>${s.name}<b>${yFmt(r[s.key], true)}</b></div>`).join("");
+      series.map(s => `<div class="row"><span class="swatch" style="background:${col(s.color)}"></span>${s.name}<b>${yFmt(r[s.key], true)}</b></div>`).join("");
     tip.style.display = "block";
     const left = cx * b.width / W + 12;
     tip.style.left = Math.min(left, b.width - tip.offsetWidth - 4) + "px";
@@ -194,59 +180,61 @@ function lineChart(el, rows, x, series, { h = 220, xFmt, yFmt = fmt, xTicks } = 
 }
 const dayTicks = (a, b) => { const span = b - a, step = span > 40 ? 10 : span > 15 ? 5 : span > 4 ? 1 : 0.25, out = [];
   for (let v = Math.ceil(a / step) * step; v <= b + 1e-9; v += step) out.push(v); return out; };
-const dayFmt = (v, long) => long ? simTime(Math.round(v * TPD)) : (Number.isInteger(v) ? `day ${v + 1}` : simTime(Math.round(v * TPD)).slice(4));
+const dayFmt = (v, long) => long ? simTime(Math.round(v * TPD)) : (Number.isInteger(v) ? `day ${v + 1}` : simTime(Math.round(v * TPD)).slice(4).replace(",", ""));
 
-let stats = [], res = [];
+let stats = [], res = [], prog = [];
 async function refresh() {
   const notice = document.getElementById("notice");
   try {
-    stats = parseCsv(await get(`${RUN}/stats.csv`));
+    stats = parseCsv(await getText(`${RUN}/stats.csv`));
   } catch (e) { notice.style.display = "block"; notice.textContent = `Can't read ${RUN}/stats.csv. Is the page served from the sim-studio folder?`; return; }
-  try { res = parseCsv((await get(`${RUN}/resources.csv`)).replace(/^﻿/, "")); } catch { res = []; }
+  try { res = parseCsv((await getText(`${RUN}/resources.csv`)).replace(/^﻿/, "")); } catch { res = []; }
+  try { prog = parseCsv(await getText(`${RUN}/progress.csv`)); } catch { prog = []; }
   let events = [];
-  try { events = (await get(`${RUN}/events.jsonl`)).trim().split("\n").slice(-400).map(l => { try { return JSON.parse(l); } catch { return null; } }).filter(Boolean); } catch {}
+  try { events = (await getText(`${RUN}/events.jsonl`)).trim().split("\n").slice(-400).map(l => { try { return JSON.parse(l); } catch { return null; } }).filter(Boolean); } catch {}
 
   document.getElementById("title").textContent = `Greywater outbreak - ${RUN.split("/").pop()}`;
   const last = stats[stats.length - 1];
   if (!last) return;
-  document.getElementById("clock").textContent = `Sim time: ${simTime(last.tick)}`;
+  const grid = "power" in last ? ` · power ${last.power ? "on" : "OUT"} · taps ${last.taps ? "on" : "DRY"}` : "";
+  document.getElementById("clock").textContent = `Sim time: ${simTime(last.tick)}${grid}`;
   document.getElementById("updated").textContent = `Page refreshed ${new Date().toLocaleTimeString()} - every 30 s`;
 
-  // progress + ETA from the resource log (sim hours per real hour)
+  // progress + ETA from progress.csv (the engine logs the real time at every sim hour)
   const doneDays = last.tick / TPD, pct = Math.min(100, doneDays / DAYS * 100);
   document.getElementById("pfill").style.width = pct + "%";
   document.getElementById("pbar").setAttribute("aria-valuenow", pct.toFixed(1));
   document.getElementById("ptext").textContent = `${doneDays.toFixed(2)} of ${DAYS} days simulated (${pct.toFixed(1)}%)`;
-  const toDate = s => { const [md, hm] = s.split(" "), [mo, d] = md.split("-"), [hh, mi] = hm.split(":"); return new Date(new Date().getFullYear(), mo - 1, d, hh, mi); };
-  const simH = r => (r.sim_day - 1) * 24 + r.sim_hour;
   let eta = "Speed: measuring...";
-  if (res.length >= 2) {
-    const a = res[Math.max(0, res.length - 13)], b = res[res.length - 1];     // last hour of readings
-    const realH = (toDate(b.time) - toDate(a.time)) / 3.6e6, rate = (simH(b) - simH(a)) / realH;
-    if (rate > 0) { const left = (DAYS * 24 - simH(b)) / rate, fin = new Date(toDate(b.time).getTime() + left * 3.6e6);
+  if (prog.length >= 2) {
+    const a = prog[Math.max(0, prog.length - 7)], b = prog[prog.length - 1];   // the last 6 sim hours
+    const rate = (b.tick - a.tick) / 1800 / ((b.unix_time - a.unix_time) / 3600);   // sim hours per real hour
+    if (rate > 0) { const left = (DAYS * TPD - b.tick) / 1800 / rate, fin = new Date((b.unix_time + left * 3600) * 1000);
       eta = `${rate.toFixed(1)} sim hours per real hour - about ${left >= 24 ? (left / 24).toFixed(1) + " days" : left.toFixed(1) + " h"} left (${fin.toLocaleString([], { weekday: "short", hour: "2-digit", minute: "2-digit" })})`; }
-    const age = (Date.now() - toDate(b.time)) / 60000;
-    notice.style.display = age > 12 ? "block" : "none";
-    notice.textContent = age > 12 ? `No new resource reading for ${Math.round(age)} min: the simulation (or its tracker) may have stopped.` : "";
+    const age = Date.now() / 60000 - b.unix_time / 60, hourMin = (b.unix_time - a.unix_time) / 60 / Math.max(1, (b.tick - a.tick) / 1800);
+    const stale = last.tick < DAYS * TPD && age > Math.max(20, 4 * hourMin);
+    notice.style.display = stale ? "block" : "none";
+    notice.textContent = stale ? `No new sim hour for ${Math.round(age)} min: the simulation may have stopped (resume it with --resume).` : "";
   }
   document.getElementById("eta").textContent = eta;
 
   // tiles
   const dayAgo = stats[Math.max(0, stats.length - 1 - 1440)];
-  const tile = (label, v, prev, color) => `<div class="card tile"><div class="label">${color ? `<span class="swatch" style="background:${css(color)}"></span>` : ""}${label}</div>
+  const tile = (label, v, prev, color) => `<div class="card tile"><div class="label">${color ? `<span class="swatch" style="background:${col(color)}"></span>` : ""}${label}</div>
     <div class="value">${fmt(v)}</div><div class="delta">${prev === undefined ? "&nbsp;" : `${v - prev >= 0 ? "+" : ""}${fmt(v - prev)} in the last sim day`}</div></div>`;
   document.getElementById("tiles").innerHTML =
-    SERIES.map(s => tile(s.name, last[s.key], dayAgo[s.key], s.color)).join("") +
+    STATES.map(s => tile(s.name, last[s.key], dayAgo[s.key], s.color)).join("") +
     tile("Heard the news", last.aware, dayAgo.aware) + tile("Barricaded doors", last.barricaded, dayAgo.barricaded) +
-    tile("County alive", last.county_alive, dayAgo.county_alive) + tile("County zombies", last.county_zombie, dayAgo.county_zombie);
+    tile("County alive", last.county_alive, dayAgo.county_alive) + tile("County zombies", last.county_zombie, dayAgo.county_zombie) +
+    ("thirsty" in last ? tile("Thirsty (a day or more)", last.thirsty, dayAgo.thirsty) + tile("Sick", last.sick, dayAgo.sick) : "");
 
   // population chart (one point per sim hour)
-  document.getElementById("legend").innerHTML = SERIES.map(s => `<span><span class="swatch" style="background:${css(s.color)}"></span>${s.name}</span>`).join("");
+  document.getElementById("legend").innerHTML = STATES.map(s => `<span><span class="swatch" style="background:${col(s.color)}"></span>${s.name}</span>`).join("");
   const hourly = stats.filter((r, i) => i % 60 === 0 || i === stats.length - 1).map(r => ({ ...r, x: r.tick / TPD }));
-  lineChart(document.getElementById("popChart"), hourly, r => r.x, SERIES, { h: 260, xFmt: dayFmt, xTicks: dayTicks });
+  lineChart(document.getElementById("popChart"), hourly, r => r.x, STATES, { h: 260, xFmt: dayFmt, xTicks: dayTicks });
   const daily = stats.filter((r, i) => r.tick % TPD === TPD - 30 || i === stats.length - 1);
-  document.getElementById("popTable").innerHTML = `<table><tr><th>End of</th>${SERIES.map(s => `<th>${s.name}</th>`).join("")}<th>Barricaded</th></tr>` +
-    daily.map(r => `<tr><td>${simTime(r.tick)}</td>${SERIES.map(s => `<td>${fmt(r[s.key])}</td>`).join("")}<td>${fmt(r.barricaded)}</td></tr>`).join("") + "</table>";
+  document.getElementById("popTable").innerHTML = `<table><tr><th>End of</th>${STATES.map(s => `<th>${s.name}</th>`).join("")}<th>Barricaded</th></tr>` +
+    daily.map(r => `<tr><td>${simTime(r.tick)}</td>${STATES.map(s => `<td>${fmt(r[s.key])}</td>`).join("")}<td>${fmt(r.barricaded)}</td></tr>`).join("") + "</table>";
 
   // events (skip routine decision logs)
   const skip = new Set(["decision", "day_end"]);
@@ -256,8 +244,9 @@ async function refresh() {
     return `<li><span class="t">Day ${e.day} ${e.time}</span>${who}${what}${extra ? ` - <span class="sub">${extra}</span>` : ""}</li>`;
   }).join("") || `<li class="sub">No events yet.</li>`;
 
-  // resources
-  const rr = res.map(r => ({ ...r, x: (r.sim_day - 1) + r.sim_hour / 24 }));
+  // resources (only if a tracker such as tools/track_resources.ps1 writes resources.csv)
+  document.getElementById("resCards").hidden = !res.length;
+  const rr = res.filter(r => typeof r.sim_day === "number").map(r => ({ ...r, x: (r.sim_day - 1) + r.sim_hour / 24 }));   // skip readings taken before stats.csv existed
   const one = (el, key, name, f) => lineChart(document.getElementById(el), rr, r => r.x, [{ key, name, color: "--series-1" }],
     { h: 150, xFmt: dayFmt, xTicks: dayTicks, yFmt: f });
   one("ramChart", "engine_ram_mb", "RAM", v => fmt(v));

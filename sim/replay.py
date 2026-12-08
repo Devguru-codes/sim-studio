@@ -29,7 +29,8 @@ if cp is None:
 os.makedirs(a.out, exist_ok=True)
 for f in ("events.jsonl", "stats.csv"):
     open(os.path.join(a.out, f), "w").close()
-engine.use_scenario(os.path.join(a.run, "scenario.json") if os.path.exists(os.path.join(a.run, "scenario.json")) else None)
+engine.check_code(a.run)
+engine.use_scenario(os.path.join(a.run, "scenario.json"))
 w = engine.World(a.seed)
 sim = engine.Sim(w, a.out, None)
 sim.restore(cp)

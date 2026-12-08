@@ -89,13 +89,43 @@ Barricading by the people inside adds hp, but it works at only 30% efficiency on
   weeks, noise draws hordes, and supply runs are what kill people. *Our sim has food per building,
   scavenging and sound-driven hordes.*
 
-## 6. Ideas from this research not built yet
+## 6. Food, water and power
 
-- **Power and water fail** (weeks 2–4): lit windows stop, generators become the loudest thing at night.
+**What we found:**
+- **Water:**
+  - A person needs about 3–4 L a day. The common preparedness guideline is a gallon, 3.8 L.
+  - People survive about **3 days without water**, but **about 3 weeks without food**.
+- **Fridges:** USDA says a closed fridge keeps food safe for **about 4 hours** after the power goes.
+  A freezer lasts longer, and canned and dry food keeps for months.
+- **Town water:**
+  - The taps keep running while the water tower holds and the pumps' backup generators have fuel.
+    That lasts from hours to days, depending on the town.
+  - In Kula, Hawaii, a multi-day power cut lost the town its water pressure, and bacteria got into the
+    pipes.
+- **Dirty water:** it causes stomach illness that weakens far more people than it kills. The very
+  young and the very old are most at risk.
+- **Generators:** they're loud, and they need fuel. They're required at hospitals, which keep days of
+  fuel on site.
+
+**What the sim does with it:** see "Food, water and power" in [RULES.md](RULES.md). In short:
+- the grid fails between day 5 and day 9, and the taps between day 6 and day 10;
+- generators roar, and the dead come to them;
+- people drink 3 L a day, die after 3.5 days without water, and go to the river once it's gone;
+- unboiled river water makes them sick, and boiling it needs a fire that lights the window;
+- fridge food spoils, shelves empty on days 1–3, and people ration when supplies run low.
+
+## 7. Ideas from this research not built yet
+
+- **Fuel runs:** a supply run to the gas station for generator diesel.
 - **Seasonal rot**: the dead slow down faster in summer heat.
 - **A small chance an outbreak dies out early** (Alemi): useful for a "what if" episode.
 
 ## Sources
+- USDA FSIS, *Keep your food safe during emergencies* — https://www.fsis.usda.gov/food-safety/safe-food-handling-and-preparation/emergencies/keep-your-food-safe-during-emergencies
+- FoodSafety.gov, power outages — https://www.foodsafety.gov/blog/avoid-foodborne-illness-during-temporary-power-outages
+- ASPR TRACIE, utility failure: water — https://files.asprtracie.hhs.gov/documents/utility-failure-tip-sheet-water.pdf
+- NJ DEP, water supply guidance on power failures — https://nj.gov/dep/watersupply/pdf/guidance-ap.pdf
+- Kula, Hawaii: water pressure lost in a multi-day outage — https://www.aol.com/news/kula-needed-water-stop-wildfire-133744924.html
 
 - Munz, Hudea, Imad, Smith? (2009; the question mark is really part of his name), *When zombies attack!: Mathematical modelling of an outbreak of zombie infection* — lecture notes: https://www.math.upenn.edu/~ted/210S20/CourseNotes/Zombies.pdf ; follow-up: https://arxiv.org/pdf/2207.12195
 - Alemi, Bierbaum, Myers, Sethna (2015), *You Can Run, You Can Hide: The Epidemiology and Statistical Mechanics of Zombies*, Phys. Rev. E 92, 052801 — https://arxiv.org/abs/1503.01104 (html: https://ar5iv.arxiv.org/html/1503.01104)

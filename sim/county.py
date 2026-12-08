@@ -41,7 +41,7 @@ class CountyMixin:
         """One simulated hour for the county: infection, fighting, sheltering, hordes, refugees."""
         w, t, r = self.w, self.t, self.w.rng
         if not hasattr(self, "county"):
-            self.county_init()
+            self.county_init(SC["county_total"])
         hour = t / TPH
         broadcast = "broadcast" in self.flags
         for name, d in self.county.items():

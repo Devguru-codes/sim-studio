@@ -37,6 +37,17 @@ BEATS = {
     "car_overrun": (10, False, "Stopped", "The car stops. {dead} of them close in around it. {inside} people inside."),
     "left_town": (6, False, "Out", "{inside} people make it out on {road}. Whatever is waiting there, it isn't here."),
     "car_alarm": (6, False, "Car alarm", "One of them bumps a parked car. The alarm goes off, and every corpse for blocks turns toward it."),
+    "panic_buying": (6, True, "Shelves", "The rumour reaches the shops before the dead do. Water, cans, batteries: by evening {building} is half empty."),
+    "shelves_empty": (5, True, "Nothing left", "{building} is empty. Whatever happens next, nobody is buying their way out of it."),
+    "power_out": (9, False, "The grid", "Day {day}, {time}. The power goes out across Greywater. From now on, the only lights in town are generators. And the dead can hear every one of them."),
+    "food_spoiled": (5, True, "The fridge", "Four hours without power. Everything in the fridges is going off."),
+    "generator_died": (7, False, "Fuel", "The generator at {building} coughs and stops. The fuel is gone, and so is the light."),
+    "taps_dry": (9, True, "The taps", "Day {day}. The water tower is empty and the pumps have no power. The taps run dry."),
+    "rationing": (5, True, "Half rations", "{inside} people in {building}, and not enough {what} for all of them. Half rations, starting now."),
+    "fetched_water": (8, False, "The river", "{who} walks to the river with two empty jugs. The water is the easy part. The walk back is the problem."),
+    "got_sick": (6, True, "Bad water", "{who} drank the river water without boiling it. Now {who} can barely stand."),
+    "died_of_thirst": (9, True, "Thirst", "{who} didn't get bitten. {who} ran out of water. And in Greywater, even that isn't the end."),
+    "died_of_illness": (7, True, "Fever", "It wasn't the dead that got {who}. It was the water."),
     "crashed": (8, False, "Crash", "In the panic, a car hits another. {inside} people climb out onto a street that isn't empty."),
     "turned_in_car": (9, False, "The back seat", "Somebody in the back seat was bitten and said nothing. On the road out, they turn."),
     "hit_pedestrian": (8, False, "Panic", "A driver who has stopped caring doesn't brake."),
@@ -114,7 +125,7 @@ def main():
                           building=e.get("building", place), inside=e.get("people_inside", e.get("people", "Several")),
                           site=e.get("site", "arm"), hours=e.get("turns_in_h", "a few"), bodies=e.get("bodies", "a crowd"),
                           cars=e.get("cars", "Dozens of"), dead=e.get("dead_around", "a crowd"), road=ROADS.get(e.get("road"), "the road out"),
-                          district=e.get("district", "the next town"), size=e.get("size", "Dozens"),
+                          district=e.get("district", "the next town"), size=e.get("size", "Dozens"), what=e.get("what", "food"),
                           ammo=f"{e['ammo_left']} rounds left." if "ammo_left" in e else "No gun. Just whatever was in reach.")
 
     shots = []

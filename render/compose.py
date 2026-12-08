@@ -22,10 +22,10 @@ ap.add_argument("--out", required=True)
 a = ap.parse_args()
 
 ACTIONS = ["routine", "flee", "shelter", "barricade", "fight", "gather", "scavenge", "evacuate", "hide", "help", "frozen",
-           "block_bridge", "sleep"]
+           "block_bridge", "sleep", "fetch_water"]
 VERB = {"routine": "", "flee": "RUNNING", "shelter": "SEEKING SHELTER", "barricade": "BARRICADING", "fight": "FIGHTING",
         "gather": "FINDING FAMILY", "scavenge": "SCAVENGING", "evacuate": "HEADING EAST", "hide": "HIDING", "help": "HELPING",
-        "frozen": "FROZEN", "block_bridge": "HOLDING THE BRIDGE", "sleep": "ASLEEP"}
+        "frozen": "FROZEN", "block_bridge": "HOLDING THE BRIDGE", "sleep": "ASLEEP", "fetch_water": "FETCHING WATER"}
 meta = json.load(open(os.path.join(a.frames, "tags.json")))
 tags, t0, dt, speed, fps = meta["tags"], meta["t0"], meta["dt"], meta["speed"], meta["fps"]
 upstairs = meta.get("upstairs", {})
@@ -69,6 +69,12 @@ for k, fp in enumerate(frames):
     d.text((M + 196 * s, M + 26 * s), f"{hh:02d}:{mm:02d}", font=font(MONO, 32 * s), fill=(170, 180, 190))
     if a.place:
         d.text((M + 22 * s, M + 76 * s), a.place.upper(), font=font(BOLD, 26 * s), fill=AMBER)
+    out = [w for w, k in (("POWER OUT", "power"), ("TAPS DRY", "taps")) if r.get(k) == "0"]   # the outages, once they happen
+    if out:
+        txt = "   ".join(out)
+        y0 = M + (130 if a.place else 94) * s
+        d.rounded_rectangle([M, y0, M + d.textlength(txt, font=font(BOLD, 22 * s)) + 36 * s, y0 + 40 * s], int(8 * s), fill=PANEL)
+        d.text((M + 18 * s, y0 + 8 * s), txt, font=font(BOLD, 22 * s), fill=AMBER)
     cw = int(200 * s)
     vals = (("ALIVE", int(r["human"]), GREEN), ("INFECTED", int(r["infected"]) + int(r["zombie"]), RED), ("PUT DOWN", int(r["dead"]), (170, 170, 170)))
     if "county_alive" in r:                                     # the whole county, under the town numbers

@@ -40,6 +40,7 @@ python sim/engine.py --resume --days 100 --out runs/ep1         # continues from
 #    Watch it live: add --live to the run (or --resume --live), serve this folder, then open
 #    http://localhost:8765/live3d.html?run=runs/ep1 (3D, floor by floor), map.html (top-down) or dashboard.html (charts)
 python -m http.server 8765 --bind 127.0.0.1
+#    (Windows, optional) RAM/CPU/disk charts on the dashboard: powershell -ExecutionPolicy Bypass -File tools	rack_resources.ps1 -Run runs\ep1
 
 # 2. (optional) Pick the 8 people with the best stories, then re-run the same seed so they get full decision logs
 python sim/cast.py --run runs/ep1                               # -> runs/ep1/cast.json   [--n 8]
@@ -66,6 +67,8 @@ python sim/replay.py --run runs/ep1 --day 3 --time 14:00 --minutes 5 --out runs/
 # Check that replays reproduce the run exactly (do this after any change to sim/)
 python -I sim/test_replay.py               # quiet hour of a fresh run (~2 min)
 python -I sim/test_replay.py runs/ep1      # busy hour from the middle of a finished run
+python -I sim/test_replay.py --resume      # a killed and resumed run must match an unbroken one (~8 min)
+python -I sim/test_replay.py --supplies    # power cut, dry taps, spoiling and rationing happen on time (~6 min)
 
 # Render a single shot by hand (see the docstring in render/render3.py for all flags)
 blender -b -P render/render3.py -- --run runs/ep1 --window runs/ep1/shots/test --out renders/test --center 300 120 --size 40
