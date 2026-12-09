@@ -267,7 +267,7 @@ for k, fp in enumerate(frames):
     if a.title and (a.title_hold or k / fps < 2.6):            # the day title, over the scene, then it fades
         al = 255 if a.title_hold else int(255 * min(1.0, (2.6 - k / fps) / 0.6))
         ty = M + 52 * s if ground is not None else H * 0.36     # a map keeps its middle clear: the title goes on top
-        tf, sf_ = font(BOLD, 96 * s), font(MONO, 30 * s)
+        tf, sf_ = font(BOLD, 96 * s if ground is None else 68 * s), font(MONO, 30 * s)   # on a map it fits between the HUD panels
         d.text((W / 2 + 3 * s, ty + 4 * s), a.title, font=tf, fill=(0, 0, 0, int(al * 0.6)), anchor="mm")
         d.text((W / 2, ty), a.title, font=tf, fill=INK + (al,), anchor="mm")
         if a.subtitle:

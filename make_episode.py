@@ -40,7 +40,7 @@ def card(title, sub, seconds, res, out_mp4):
         "-vf", "fade=in:0:12,fade=out:st=%.2f:d=0.5" % max(0, seconds - 0.5), "-pix_fmt", "yuv420p", out_mp4])
 
 
-POST = " post2"           # HUD/sound version: bump it and every shot is recomposed and remixed; its frames are kept
+POST = " post3"           # HUD/sound version: bump it and every shot is recomposed and remixed; its frames are kept
 
 
 def music_bed(seconds, out_wav, marks=()):

@@ -82,8 +82,9 @@ for f in range(frames):
         px = (ox + p[m, 0] * sc).astype(int); py = (oy + p[m, 1] * sc).astype(int)
         ok = (px >= 1) & (px < W - 2) & (py >= 1) & (py < H - 2)
         px, py = px[ok], py[ok]
-        for dx in (0, 1):
-            for dy in (0, 1):
+        r_ = 3 if state == 2 else 1 if state == 3 else 2                # the dead read as the threat; bodies stay small
+        for dx in range(r_):
+            for dy in range(r_):
                 img[py + dy, px + dx] = COL[state]
     im = Image.fromarray(img)
     dd = ImageDraw.Draw(im)
