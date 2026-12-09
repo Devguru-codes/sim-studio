@@ -22,9 +22,13 @@ ap.add_argument("--caption", default="")
 ap.add_argument("--out", required=True)
 ap.add_argument("--center", type=float, nargs=2, help="shot centre (m): only bites near it shake the frame")
 ap.add_argument("--size", type=float, default=18)
+ap.add_argument("--title", default="", help="a day title drawn over the scene for the first seconds (e.g. DAY 3)")
+ap.add_argument("--subtitle", default="")
+ap.add_argument("--panel-head", default="", help="a small HUD panel, bottom left: RULE, BE HONEST, YOUR CALL ...")
+ap.add_argument("--panel-text", default="")
 a = ap.parse_args()
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "sim"))
-from director import outbreak_stage  # noqa: E402
+from director import outbreak_stage, fix_name  # noqa: E402
 
 ACTIONS = ["routine", "flee", "shelter", "barricade", "fight", "gather", "scavenge", "evacuate", "hide", "help", "frozen",
            "block_bridge", "sleep", "fetch_water", "stock_up"]
@@ -37,7 +41,8 @@ upstairs = meta.get("upstairs", {})
 rows = list(csv.DictReader(l for l in open(os.path.join(a.run, "stats.csv")) if l.endswith("\n")))   # a running sim may be mid-line
 ticks = [int(r["tick"]) for r in rows]
 people = json.load(open(os.path.join(a.run, "people.json")))
-by_name = {v["name"]: (int(k), v["role"]) for k, v in people.items()}
+sexes = [p["sex"] for p in json.load(open(os.path.join(a.run, "people_all.json")))]
+by_name = {fix_name(v["name"], sexes[int(k)]): (int(k), v["role"]) for k, v in people.items()}
 win = np.load(os.path.join(a.window, "window.npz"))
 pop = int(rows[0]["human"]) + int(rows[0]["infected"])
 # Mass bites on screen: bites in the last 3 ticks (6 s) near the shot centre drive a shake and a red flash.
@@ -169,6 +174,24 @@ for k, fp in enumerate(frames):
             d.rounded_rectangle([bx0, yy + 6 * s, bx0 + bw, yy + 20 * s], int(4 * s), fill=(42, 47, 56))
             d.rounded_rectangle([bx0, yy + 6 * s, bx0 + bw * float(val) / 10, yy + 20 * s], int(4 * s), fill=AMBER)
             d.text((bx0 + bw + 12 * s, yy - 2 * s), f"{int(val)}", font=font(BOLD, 24 * s), fill=INK)
+    if a.title and k / fps < 2.6:                               # the day title, over the scene, then it fades
+        al = int(255 * min(1.0, (2.6 - k / fps) / 0.6))
+        tf, sf_ = font(BOLD, 96 * s), font(MONO, 30 * s)
+        d.text((W / 2 + 3 * s, H * 0.36 + 4 * s), a.title, font=tf, fill=(0, 0, 0, int(al * 0.6)), anchor="mm")
+        d.text((W / 2, H * 0.36), a.title, font=tf, fill=INK + (al,), anchor="mm")
+        if a.subtitle:
+            sw = d.textlength(a.subtitle, font=sf_)
+            d.rounded_rectangle([W / 2 - sw / 2 - 16 * s, H * 0.36 + 58 * s, W / 2 + sw / 2 + 16 * s, H * 0.36 + 104 * s],
+                                int(6 * s), fill=PANEL[:3] + (int(al * 0.82),))
+            d.text((W / 2, H * 0.36 + 81 * s), a.subtitle, font=sf_, fill=AMBER + (al,), anchor="mm")
+    if a.panel_head and k / fps > 0.8:                         # a rule or a question, in the HUD's own voice
+        hf, pf = font(MONO, 20 * s), font(BOLD, 28 * s)
+        pw_ = max(d.textlength(a.panel_head, font=hf), d.textlength(a.panel_text, font=pf)) + 40 * s
+        x0, y0 = M, H * 0.64
+        d.rounded_rectangle([x0, y0, x0 + pw_, y0 + 86 * s], int(6 * s), fill=PANEL)
+        d.rectangle([x0, y0, x0 + 6 * s, y0 + 86 * s], fill=AMBER)
+        d.text((x0 + 22 * s, y0 + 12 * s), a.panel_head, font=hf, fill=(170, 180, 190))
+        d.text((x0 + 22 * s, y0 + 40 * s), a.panel_text, font=pf, fill=INK)
     if a.caption:
         fnt = font(BOLD, 40 * s)
         tw = d.textlength(a.caption, font=fnt)

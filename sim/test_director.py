@@ -23,7 +23,11 @@ open(os.path.join(run, "events.jsonl"), "w").write("".join(json.dumps(e) + "\n" 
 subprocess.run([sys.executable, "-I", os.path.join(os.path.dirname(os.path.abspath(__file__)), "director.py"), "--run", run,
                 "--minutes", "3"], check=True, capture_output=True)
 shots = json.load(open(os.path.join(run, "episode", "shots.json")))["shots"]
-lines = [s["narration"] for s in shots if s.get("narration") and not s.get("cold_open")]
+lines = [s["narration"] for s in shots if s.get("narration") and not s.get("cold_open") and s.get("kind") not in ("setup", "outro")]
+hook, outro = shots[0]["narration"], shots[-1]["narration"]
+assert hook.startswith("You "), f"the cold open should carry the hook: {hook}"
+assert "did not make it" not in outro and "still alive" in outro, f"the payoff claims what it can't know: {outro}"
+assert any(s.get("kind") == "setup" for s in shots), "no setup shot"
 text = " ".join(lines + [s.get("title", "") for s in shots])
 assert "Someone" not in text, text
 assert not re.search(r"\b\d+\.\d+ hours", text), text

@@ -128,7 +128,9 @@ for b in plan["buildings"]:
 import people as PG  # noqa: E402
 R = town.R
 attrs = json.load(open(os.path.join(a.run, "people_all.json")))
-names = {int(k): v["name"] for k, v in people.items()}
+sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "sim"))
+from director import fix_name  # noqa: E402  (plain Python: shown names follow the person's sex)
+names = {int(k): fix_name(v["name"], attrs[int(k)]["sex"]) for k, v in people.items()}
 roles = {int(k): v["role"] for k, v in people.items()}
 prng = __import__("random").Random(3)
 looks = [PG.look_for(i, attrs[i], __import__("random").Random(1000 + i)) for i in range(n)]
@@ -140,7 +142,7 @@ for zm in zombie_mats:
 # Only build meshes for people the shot can see (plus a margin): faster scenes.
 seen_any = np.zeros(n, bool)
 vis_r = a.size * 1.3
-_fid = {v["name"]: int(k) for k, v in people.items()}.get(a.follow)
+_fid = {v: k for k, v in names.items()}.get(a.follow)
 for k_ in range(0, len(xy), max(1, len(xy) // 20)):
     cx_, cy_ = (xy[k_, _fid] if _fid is not None else a.center)            # follow shots: keep people near the subject
     seen_any |= (np.abs(xy[k_, :, 0] - cx_) < vis_r) & (np.abs(xy[k_, :, 1] - cy_) < vis_r)

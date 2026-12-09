@@ -10,7 +10,7 @@ TPM, TPD = 30, 30 * 60 * 24          # ticks per minute / day (DT = 2 s)
 
 # kind -> (priority, interior shot?, caption template, narration template)
 BEATS = {
-    "first_turn": (10, True, "Patient zero", "It starts in {place}. {name}, a vet tech, came into the ER last night with a dog bite. At {time}, {who} stops breathing. Then {who} sits up."),
+    "first_turn": (14, True, "Patient zero", "It starts in {place}. {name}, a vet tech, came into the ER last night with a dog bite. At {time}, {who} stops breathing. Then {who} sits up."),
     "first_witnessed_bite": (9, True, "The first bite", "{n} people watch it happen. Nobody understands yet what they've seen."),
     "alarm": (7, False, "The alarm", "Someone pulls the fire alarm. The bells ring out across the street, and the dead can hear them for blocks."),
     "sirens": (6, False, "Sirens", "Two minutes later the sirens come. Every patrol car in Greywater, lights on, loud. It is the worst thing they could do."),
@@ -27,6 +27,22 @@ BEATS = {
     "broadcast_last": (7, False, "Static", "Day {day}. The broadcast is a recording now, the same eleven words on a loop. Help is coming. Nobody believes it."),
     "quarantine_put_down": (9, True, "Quarantine", "The bite was found at the gate. When {who} turns, the Guard is already waiting."),
     "retaken": (8, True, "Taken back", "{building}: the dead are out, the door is boarded again. Someone lives here now."),
+    # Named characters' choices (the engine logs why): the moments that make a viewer pick someone to root for.
+    "decision_flee": (7, False, "Run", "{who} runs. There are more of them than {pron_low} thought."),
+    "decision_fight": (8, False, "Stand", "{who} stops running, turns, and faces it."),
+    "decision_help": (8, True, "Help", "{who} kneels by a man who looks sick and bleeding. Nobody has told {pron_obj} what this is yet."),
+    "decision_barricade": (6, True, "The door", "{who} drags a cabinet against the door. It won't hold forever."),
+    "decision_gather": (7, False, "Family", "{who_s} family is somewhere out there. {pron} goes to find them."),
+    "decision_scavenge": (6, False, "Supply run", "Nothing left to eat. {who} goes out for food."),
+    "decision_evacuate": (7, False, "East", "{who} heads for the river. Someone said the dead can't cross water."),
+    "decision_hide": (6, True, "Hide", "{who} hides, and doesn't make a sound."),
+    "decision_frozen": (7, False, "Frozen", "{who} can't move."),
+    "decision_shelter": (5, True, "Inside", "{who} gets inside and locks the door behind {pron_obj}."),
+    "decision_block_bridge": (7, False, "The bridge", "{who} has orders to hold the bridge."),
+    "saw_the_dead": (7, False, "First sight", "{who} sees one of them for the first time, {dist} metres away."),
+    "joined_group": (5, False, "Together", "{who} falls in with a group. Safer in numbers. Maybe."),
+    "bite_discovered": (10, True, "Found out", "They find the bite on {who}. {decision_s}"),
+    "dog_fought": (6, False, "The dog", "A dog throws itself at one of them, and buys its family a few seconds."),
     "helicopter": (6, False, "Camp Greywater", "A Guard helicopter lifts off from Camp Greywater. Its rotors are the loudest thing in the county."),
     "bridge_blocked": (7, False, "The bridge", "The bridge is blocked. Nothing crosses the river now without someone deciding it can."),
     "breach": (9, True, "Breach", "The door of {building} gives way. {inside} people are inside."),
@@ -67,6 +83,21 @@ ROADS = {"west_hwy": "the westbound highway", "east_hwy": "the eastbound highway
          "north_e": "the north county road", "east_main": "Main Street east", "east_82": "Route 82"}
 
 
+# The engine's cast can hand a name to someone of the other sex (a role with nobody of the intended sex): the viewer
+# sees a woman tagged "Owen". Shown names follow the person (director, HUD and the render all use fix_name).
+SWAP = {0: {"Cole": "Nicole", "Owen": "Olivia", "Marcus": "Marsha", "Eli": "Ella", "Vince": "Vivian", "Hank": "Hannah",
+            "Dale": "Dahlia", "Luke": "Lucy", "Carl": "Carol"},
+        1: {"Dana": "Dan", "Ruth": "Rufus", "Tessa": "Tom", "Maya": "Mason", "Carol": "Carl", "Nadia": "Nathan", "Nicole": "Cole"}}
+
+
+def fix_name(name, sex):
+    parts = name.split()
+    k = 1 if parts and parts[0].endswith(".") and len(parts) > 1 else 0      # "Sgt. Maya Ortiz": the first name is second
+    if parts:
+        parts[k] = SWAP.get(int(sex), {}).get(parts[k], parts[k])
+    return " ".join(parts)
+
+
 def outbreak_stage(alive, infected, walking, alive_day_ago, pop):
     """The outbreak's stage for the HUD and chapter titles, from the town's numbers (pop: alive at the start)."""
     if alive == 0:
@@ -95,19 +126,26 @@ def clock(t):
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--run", required=True)
-    ap.add_argument("--minutes", type=float, default=6, help="target episode length")
+    ap.add_argument("--minutes", type=float, default=9, help="target episode length (8+ unlocks mid-roll ads)")
+    ap.add_argument("--days", type=int, default=0, help="tell only days 1..N of the run (0: all of it)")
+    ap.add_argument("--name", default="episode", help="episode folder inside the run (a pilot and the real cut can coexist)")
     a = ap.parse_args()
     plan = json.load(open(os.path.join(a.run, "plan.json")))
     people = json.load(open(os.path.join(a.run, "people.json")))
     cast_path = os.path.join(a.run, "cast.json")
     cast = json.load(open(cast_path)) if os.path.exists(cast_path) else {}
     cast_ids = {int(k) for k in cast}
-    named = {int(k): v["name"] for k, v in people.items()}
-    named.update({int(k): v["name"] for k, v in cast.items()})
+    sex = [p["sex"] for p in json.load(open(os.path.join(a.run, "people_all.json")))]
+    named = {int(k): fix_name(v["name"], sex[int(k)]) for k, v in people.items()}
+    roles = {int(k): (r[0].lower() + r[1:]) if r[1:2].islower() else r for k, r in ((k, v.get("role", "")) for k, v in people.items())}
+    named.update({int(k): fix_name(v["name"], sex[int(k)]) for k, v in cast.items()})
     stats = [l.strip().split(",") for l in open(os.path.join(a.run, "stats.csv")) if l.endswith("\n")][1:]   # a running sim may be mid-line
     pop = int(stats[0][3]) + int(stats[0][4]) if stats else 0
     events = [json.loads(l) for l in open(os.path.join(a.run, "events.jsonl")) if l.endswith("\n")]
-    sex = [p["sex"] for p in json.load(open(os.path.join(a.run, "people_all.json")))]
+    events = [{**e, "kind": f"decision_{e['action']}"} if e["kind"] == "decision" else e for e in events]   # one beat per kind of choice
+    if a.days:                                                       # a 10-day episode of a run that goes on to 100
+        events = [e for e in events if e["day"] <= a.days]
+        stats = [r for r in stats if int(r[1]) <= a.days]
     t_end = events[-1]["tick"] if events else 0
     days = t_end // TPD + 1
     # The protagonist: the named character with the most story moments who lives past day 1 (the viewer needs
@@ -126,18 +164,20 @@ def main():
         pri, interior, cap, nar = BEATS[k]
         who = e.get("id")
         if who is not None and (who in cast_ids or who == hero):
-            pri += 4 + 2 * (who == hero)
+            pri += (4 + 2 * (who == hero)) if pri >= 7 else 2           # their small choices don't outrank the big moments
         elif who is not None and k in ("bitten", "turned", "killed_zombie", "amputation", "dog_barked", "dog_died") and who not in named:
             continue
         if k == "breach" and e.get("people_inside", 0) < 3:
             continue
         if k == "turned" and e.get("people_with_them", 0) < 3 and who not in cast_ids:
             continue
-        if seen[k] >= 2 and who not in cast_ids:
+        act_k = (act_of(e["day"], days), k)                    # two of a kind per act, so late acts have moments too
+        if seen[act_k] >= 3 and who not in cast_ids:
             continue
-        seen[k] += 1
-        if seen[k] == 1:
+        seen[act_k] += 1
+        if seen[act_k] == 1 and seen[("first", k)] == 0:
             pri += 3
+        seen[("first", k)] += 1
         cands.append((pri, e))
     def fmt(e, tpl):
         i = e.get("id")
@@ -148,6 +188,8 @@ def main():
         hours = e.get("turns_in_h")
         return tpl.format(who=first, who_s=first + "'s", name=name, pron="She" if i is not None and sex[i] == 0 else "He",
                           pron_obj="her" if i is not None and sex[i] == 0 else "him", heard=e.get("heard", "Thousands of"),
+                          pron_low="she" if i is not None and sex[i] == 0 else "he", dist=round(e.get("distance_m", 30)),
+                          decision_s=(e.get("decision", "").split(";")[0].strip().capitalize() + ".") if e.get("decision") else "",
                           people=e.get("people", "a few"), left_behind=e.get("left_behind", "The rest of the"),
                           place=place, time=clock(e["tick"]), day=e["day"], n=e.get("witnesses", e.get("people_with_them", "Several")),
                           building=e.get("building", place), inside=e.get("people_inside", e.get("people", "Several")),
@@ -158,52 +200,150 @@ def main():
 
     # Keep the best beats that fit the target length, in story order. No two beats tell the same moment
     # (within a minute and 40 m), and each narration template is heard once (the protagonist's own moments excepted).
-    budget, chosen, used = a.minutes * 60 - 8, [], set()
-    for pri, e in sorted(cands, key=lambda c: -c[0]):
-        line = BEATS[e["kind"]][3] if e.get("id") != hero else fmt(e, BEATS[e["kind"]][3])
-        if line in used or any(abs(e["tick"] - c["tick"]) < TPM and math.hypot(e["x"] - c["x"], e["y"] - c["y"]) < 40 for _, c in chosen):
-            continue
-        cost = beat_seconds(pri) + (1.5 if all(c["day"] != e["day"] for _, c in chosen) else 0)
-        if budget - cost < 0:
-            break
-        budget -= cost
-        used.add(line)
-        chosen.append((pri, e))
+    # The story in acts (disbelief, collapse, holding out, the long quiet): each act gets its share of the
+    # running time, so a 100-day episode doesn't spend nine minutes on day 1. Unused time rolls to the next act.
+    budget_all, chosen, used, tpl_uses = a.minutes * 60 - 8 - SETUP_S - OUTRO_S, [], set(), collections.Counter()
+    acts = sorted({act_of(e["day"], days) for _, e in cands})
+    share = {k: ACT_SHARE[k] for k in acts}
+    carry = 0.0
+    for k in acts:
+        budget = budget_all * share[k] / sum(share.values()) + carry
+        for pri, e in sorted((c for c in cands if act_of(c[1]["day"], days) == k), key=lambda c: -c[0]):
+            tpl = BEATS[e["kind"]][3]
+            line = fmt(e, tpl)
+            twice = "{who" in tpl and e.get("id") in named                 # a named template may be heard for two people
+            near_twin = any(BEATS[c["kind"]][3] == tpl and abs(c["tick"] - e["tick"]) < 6 * 60 * TPM for _, c in chosen)
+            if line in used or near_twin or (tpl_uses[tpl] >= (2 if twice else 1) and e.get("id") != hero) or any(abs(e["tick"] - c["tick"]) < TPM and math.hypot(e["x"] - c["x"], e["y"] - c["y"]) < 40 for _, c in chosen):
+                continue
+            cost = shot_seconds(pri, fmt(e, BEATS[e["kind"]][3])) + (1.5 if all(c["day"] != e["day"] for _, c in chosen) else 0)
+            if budget - cost < 0:
+                continue
+            budget -= cost
+            used.add(line); tpl_uses[tpl] += 1
+            chosen.append((pri, e))
+        carry = budget
     chosen.sort(key=lambda c: c[1]["tick"])
 
     shots = []
     # Cold open: a flash-forward to the most dramatic moment after day 1, then the story starts at the beginning.
     later = [c for c in chosen if c[1]["day"] > 1] or chosen
+    # The hook (scored with yt-script's hookscore: 74 and 69). The stronger one makes a claim, so it is only
+    # used when this run bears it out: by the start of day 3 fewer than a quarter are still alive.
+    day3 = next((r for r in stats if int(r[1]) == 3), None)
+    if day3 and int(day3[3]) + int(day3[4]) < 0.25 * pop:
+        hook = "You have 48 hours before anyone in this town fights back. That is why almost nobody makes it to day 3."
+    else:
+        hook = f"You think a town of {pop:,} can stop four bitten people. Watch why it cannot, until day {days}."
     if later:
-        top = max(later, key=lambda c: c[0])
-        shots.append({"type": "beat", "cold_open": True, **beat_shot(plan, top[1], named, cast_ids | {hero}, fmt, top[0])})
+        top = max(later, key=lambda c: (BEATS[c[1]["kind"]][0], c[0]))      # the biggest event, not the hero's smallest
+        shots.append({"type": "beat", "cold_open": True, **beat_shot(plan, top[1], named, cast_ids | {hero}, fmt, top[0]), "narration": hook})
     span = f"{days} day{'s' if days != 1 else ''}"
-    shots.append({"type": "card", "title": f"I simulated {span} of a zombie outbreak", "sub": f"{pop:,} people. Four of them already bitten.", "seconds": 2.5})
+    # The title card keeps the YouTube title's promise (people, hidden bites, days) in different words.
+
+    # The turn (0:15-0:45): say what this is, over the whole town at midnight, then the story starts.
+    shots.append({"type": "wide", "day": 1, "time": "00:00", "tick": 0, "seconds": SETUP_S, "speed": 30.0, "center": [320, 230],
+                  "size": 190, "cut": [], "follow": "", "focus": "", "place": "GREYWATER", "caption": "Greywater, midnight",
+                  "kind": "setup", "day_title": "GREYWATER", "day_sub": f"{pop:,} PEOPLE  \u00b7  4 HIDDEN BITES",
+                  "narration": f"I built a town and put {pop:,} people in it. Every one of them has a job, a family, a fear. Four of "
+                  "them were bitten last night, and none of them told anyone. Then I pressed play. From here on I don't step "
+                  "in. Every choice is theirs. I just watch."})
     day_shown, last_stage = 1, "SPREADING"                         # the title card covers day 1
     first_row = {}
     for r in stats:
         first_row.setdefault(int(r[1]), r)
+    met, ruled = set(), set()
     for pri, e in chosen:
-        if e["day"] != day_shown:
+        shot = {"type": "beat", **beat_shot(plan, e, named, cast_ids | {hero}, fmt, pri)}
+        k, who = e["kind"], e.get("id")
+        if k == "turned" and e.get("hid_bite") and who in named:           # a callback to a bite we were told about
+            shot["narration"] = fmt(e, "Remember {who}? {pron} never told anyone about the bite. At {time}, {pron_low} turns.")
+        pre = ""
+        if who in named and who not in met and k != "first_turn":          # meet each character once, by name and role
+            met.add(who)
+            role = roles.get(who, "")
+            pre = f"{named[who]}{', ' + role if role else ''}. " + ("Remember that name. " if who == hero else "")
+        for key, (head, text, line) in RULES.items():                     # explain a rule the first time it bites
+            if k in key and head + text not in ruled:
+                ruled.add(head + text)
+                shot["panel_head"], shot["panel_text"] = head, text
+                shot["narration"] = ((line + " " + shot["narration"]) if line.startswith(("Here", "Every", "A bite"))
+                                     else (shot["narration"] + " " + line)).strip()
+                break
+        shot["narration"] = pre + shot["narration"]
+        if e["day"] != day_shown:                                          # the day's title over its first shot
             day_shown = e["day"]
             row, ago = first_row.get(day_shown), first_row.get(day_shown - 1)
-            card_ = {"type": "card", "title": f"Day {day_shown}", "sub": "", "seconds": 1.5}
+            shot["day_title"], shot["day_sub"] = f"DAY {day_shown}", ""
             if row:
                 alive = int(row[3])
-                card_["sub"] = f"{alive + int(row[4]):,} alive"
+                shot["day_sub"] = f"{alive + int(row[4]):,} ALIVE"
                 stage = outbreak_stage(alive, int(row[4]), int(row[5]), int(ago[3]) if ago else alive, pop)
-                if stage != last_stage:                             # say the stage when it changes
-                    card_["sub"] += f"  ·  {stage}"
-                    card_["stage"] = last_stage = stage
-            shots.append(card_)
-        shots.append({"type": "beat", **beat_shot(plan, e, named, cast_ids | {hero}, fmt, pri)})
-    out = os.path.join(a.run, "episode")
+                if stage != last_stage:                                    # say the stage when it changes
+                    shot["day_sub"] += f"  \u00b7  {stage}"
+                    shot["stage"] = last_stage = stage
+            if not shot["narration"].startswith("Day"):
+                shot["narration"] = f"Day {day_shown}. " + shot["narration"]
+        shots.append(shot)
+    # The payoff: answer "who survives?" out loud, then one ask.
+    last = stats[-1] if stats else None
+    if last:
+        alive_end = int(last[3]) + int(last[4])
+        st_end = outbreak_stage(int(last[3]), int(last[4]), int(last[5]) if len(last) > 5 else 0,
+                                int(first_row.get(int(last[1]), last)[3]), pop)
+
+        fate = ""
+        if hero is not None:
+            hname = named[hero].split()[0]
+            out_p = os.path.join(a.run, "outcomes.json")
+            st_h = json.load(open(out_p))["state"][hero] if os.path.exists(out_p) else None
+            turned_h = next((e for e in reversed(events) if e["kind"] == "turned" and e.get("id") == hero), None)
+            fate = (f" {hname} turned on day {turned_h['day']}." if turned_h else "" if st_h is None   # unknown: claim nothing
+                    else f" {hname} is still alive." if st_h == 0 else f" {hname} was bitten, and is running out of time." if st_h == 1
+                    else f" {hname} did not make it.")
+        county = f" Across the county, {int(last[11]) + alive_end:,} of 40,000." if len(last) > 11 else ""
+        shots.append({"type": "wide", "day": int(last[1]), "time": clock(int(last[0])), "tick": max(0, int(last[0]) - 900),
+                      "seconds": OUTRO_S, "speed": 30.0, "center": [320, 230], "size": 190, "cut": [], "follow": "", "focus": "",
+                      "place": "GREYWATER", "caption": f"Day {days}", "kind": "outro", "stage": st_end,
+                      "day_title": f"AFTER {span.upper()}", "day_sub": f"{alive_end:,} OF {pop:,} ALIVE  \u00b7  {st_end}",
+                      "narration": f"{pop:,} people woke up in Greywater on day one. After {span}, {alive_end:,} are still alive.{fate}"
+                                   f"{county} I never stepped in once. Which building would you have run to? Tell me in the comments."})
+    out = os.path.join(a.run, a.name)
     os.makedirs(out, exist_ok=True)
     json.dump({"cast": cast, "hero": named.get(hero, ""), "shots": shots}, open(os.path.join(out, "shots.json"), "w"), indent=1)
-    total = sum(s.get("seconds", 0) for s in shots)
+    total = sum(s["seconds"] if s["type"] == "card" else shot_seconds(s.get("pri", 0), s.get("narration", "")) for s in shots)
     print(f"{len(shots)} shots, ~{total / 60:.1f} min")
     for s in shots:
         print(s["type"], s.get("day", ""), s.get("time", ""), s.get("caption", s.get("title", "")))
+
+
+SETUP_S, OUTRO_S = 18.0, 16.0
+# The first time a rule matters, the HUD names it and the narrator explains it once (true to RULES.md).
+RULES = {
+    ("first_witnessed_bite",): ("RULE", "NOBODY BELIEVES IT FOR 48 HOURS",
+                                "Here is the first rule. For 48 hours, nobody here understands what the dead are. They see a sick man, not a corpse."),
+    ("sirens", "alarm", "church_bell", "car_alarm", "dog_barked"): ("RULE", "THE DEAD FOLLOW SOUND", "Remember this rule: the dead follow sound."),
+    ("decision_frozen", "decision_flee", "decision_hide"): ("NERVE", "HOW CLEARLY YOU THINK WHEN SCARED",
+                                                           "Everyone here carries a number called nerve: how clearly they think while they are scared."),
+    ("bitten",): ("RULE", "A BITE: MINUTES TO A DAY",
+                  "A bite on the neck turns you in minutes. On the hand, it can take more than a day."),
+    ("breach",): ("BE HONEST", "HOLD THE DOOR, OR RUN?",
+                  "So, be honest. When the door starts to give, do you hold it, or run for the back? Tell me in the comments."),
+    ("broadcast_base", "base_silent"): ("YOUR CALL", "STAY HOME, OR CROSS TOWN TO THE BASE?",
+                                       "Your call: stay behind your own door, or walk a kilometre through a dead town to reach the base?"),
+    ("broadcast_head",): ("RULE", "DESTROY THE BRAIN", ""),
+}
+ACT_SHARE = {0: 0.38, 1: 0.30, 2: 0.18, 3: 0.14}                   # disbelief, collapse, holding out, the long quiet
+
+
+def act_of(day, days):
+    """Which act a day belongs to: days 1-2, 3-7, 8-30, then the rest (scaled down for short runs)."""
+    f = 1.0 if days >= 60 else days / 60
+    return 0 if day <= max(1, 2 * f) else 1 if day <= max(2, 7 * f) else 2 if day <= max(3, 30 * f) else 3
+
+
+def shot_seconds(pri, narration):
+    """How long a shot will really run: the narration sets it when it is longer (Kokoro reads ~2.2 words a second)."""
+    return max(beat_seconds(pri), len(narration.split()) / 2.2 + 1.2)
 
 
 def beat_seconds(pri):
@@ -223,7 +363,7 @@ def beat_shot(plan, e, named, cast_ids, fmt, pri=None):
     return {"day": e["day"], "time": e["time"], "tick": max(0, e["tick"] - lead), "seconds": beat_seconds(pri), "speed": speed,
             "center": [e["x"], e["y"]], "size": 13 if inside else (18 if follow else 24),     # close enough to read who is who
             "cut": [b["id"]] if (inside and b) else [], "follow": follow, "focus": named.get(who, "") if who in cast_ids else "",
-            "place": (b.get("name") or b["kind"]).upper() if b else "", "caption": cap, "narration": fmt(e, nar), "kind": e["kind"]}
+            "place": (b.get("name") or b["kind"]).upper() if b else "", "caption": cap, "narration": fmt(e, nar), "kind": e["kind"], "pri": pri}
 
 
 if __name__ == "__main__":

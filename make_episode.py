@@ -40,8 +40,10 @@ def card(title, sub, seconds, res, out_mp4):
         "-vf", "fade=in:0:12,fade=out:st=%.2f:d=0.5" % max(0, seconds - 0.5), "-pix_fmt", "yuv420p", out_mp4])
 
 
-def music_bed(seconds, out_wav):
-    """A slow, low drone pad -- tension without a melody (synthesized, no licensing)."""
+def music_bed(seconds, out_wav, marks=()):
+    """A slow, low drone pad -- tension without a melody (synthesized, no licensing). marks: (start, end, level 0-1,
+    hit) per shot: the pad swells with the story, a heartbeat comes in when it is tense, and a low hit lands on
+    each big moment, so the episode has peaks instead of one flat mood."""
     import soundfile as sf
     SR = 44100
     t = np.arange(int(seconds * SR)) / SR
@@ -52,6 +54,34 @@ def music_bed(seconds, out_wav):
         env = np.clip((t - a) / 3, 0, 1) * np.clip((b - t) / 3, 0, 1)
         x += env * sum(np.sin(2 * np.pi * f * t + i) * 0.08 / (1 + i * 0.4) for i, f in enumerate(ch))
     x *= 0.5 + 0.15 * np.sin(2 * np.pi * 0.05 * t)
+    if marks:
+        level = np.full(len(t), 0.4)
+        for a_, b_, lv, _ in marks:
+            level[int(a_ * SR):int(b_ * SR)] = lv
+        k = int(1.5 * SR)                                            # swell over ~1.5 s, never jump
+        c = np.concatenate([[0.0], np.cumsum(level)])                # moving average by running sums (a convolve is minutes)
+        lo, hi = np.clip(np.arange(len(t)) - k // 2, 0, len(t)), np.clip(np.arange(len(t)) + k // 2, 0, len(t))
+        level = (c[hi] - c[lo]) / np.maximum(1, hi - lo)
+        x *= 0.45 + 0.9 * level
+        beat = np.zeros(len(t))                                      # heartbeat: two low thumps, ~70 bpm, when tense
+        for start in np.arange(0, seconds, 60 / 70):
+            for off, g in ((0.0, 1.0), (0.28, 0.6)):
+                i = int((start + off) * SR)
+                n_ = min(int(0.25 * SR), len(t) - i)
+                if n_ > 0:
+                    tt = np.arange(n_) / SR
+                    beat[i:i + n_] += g * np.sin(2 * np.pi * 48 * tt) * np.exp(-tt * 18)
+        x += beat * np.clip((level - 0.55) / 0.45, 0, 1) ** 2 * 0.5
+        for a_, _, _, hit in marks:                                  # the hit: a deep boom and a short rush of noise
+            if hit:
+                i = int(a_ * SR)
+                n_ = min(int(2.5 * SR), len(t) - i)
+                if n_ > 0:
+                    tt = np.arange(n_) / SR
+                    rng = np.random.default_rng(int(a_ * 10))
+                    x[i:i + n_] += (np.sin(2 * np.pi * 38 * tt) * np.exp(-tt * 2.2) * 0.9
+                                    + rng.standard_normal(n_) * np.exp(-tt * 9) * 0.12)
+    x /= max(1.0, np.abs(x).max() / 0.9)
     sf.write(out_wav, np.stack([x, x], 1).astype(np.float32), SR)
 
 
@@ -63,11 +93,13 @@ def main():
     ap.add_argument("--samples", type=int, default=16)
     ap.add_argument("--only", type=int, nargs="*", default=None)
     ap.add_argument("--blender", default=None, help="path to blender (default: $BLENDER, then PATH)")
+    ap.add_argument("--name", default="episode", help="episode folder inside the run (as given to director.py --name)")
+    ap.add_argument("--shorts", type=int, default=3, help="also cut the N strongest beats as vertical Shorts (0: none)")
     a = ap.parse_args()
     global BLENDER
     BLENDER = a.blender or BLENDER
     run = os.path.abspath(a.run)
-    ep = os.path.join(run, "episode")
+    ep = os.path.join(run, a.name)
     shots = json.load(open(os.path.join(ep, "shots.json")))["shots"]
     code = json.load(open(os.path.join(run, "scenario.json"))).get("code_version")    # a re-run on new code re-renders
     import audio
@@ -121,7 +153,9 @@ def main():
         video = os.path.join(d, "video.mp4")
         sh([PY, "-I", os.path.join(ROOT, "render", "compose.py"), "--run", run, "--window", win, "--frames", frames,
             "--place", s.get("place", ""), "--focus", s.get("focus", ""), "--caption", s.get("caption", ""), "--out", video,
-            "--center", str(s["center"][0]), str(s["center"][1]), "--size", str(s["size"])])
+            "--center", str(s["center"][0]), str(s["center"][1]), "--size", str(s["size"]),
+            "--title", s.get("day_title", ""), "--subtitle", s.get("day_sub", ""),
+            "--panel-head", s.get("panel_head", ""), "--panel-text", s.get("panel_text", "")])
         sfx = os.path.join(d, "sfx.wav")
         audio.mix_shot(run, tick, secs, speed, s["center"], sfx)
         ins = ["-i", video, "-i", sfx] + (["-i", nar] if os.path.exists(nar) else [])
@@ -150,13 +184,110 @@ def main():
     sh(["ffmpeg", "-y", "-loglevel", "error", "-f", "concat", "-safe", "0", "-i", lst, "-c", "copy", cut])
     dur = float(sh(["ffprobe", "-v", "error", "-show_entries", "format=duration", "-of", "csv=p=0", cut]).strip())
     bed = os.path.join(ep, "music.wav")
-    music_bed(dur, bed)
+    lens = [float(sh(["ffprobe", "-v", "error", "-show_entries", "format=duration", "-of", "csv=p=0", q]).strip()) for q in norm]
+    t_, marks = 0.0, []
+    for L, s in zip(lens, used):                                    # how tense each stretch of the cut is
+        pri = s.get("pri", 0)
+        level = 0.25 if s["type"] == "card" else 0.45 if s["type"] == "wide" else min(1.0, max(0.3, (pri - 4) / 10))
+        if s.get("cold_open"):
+            level = 1.0
+        marks.append((t_, t_ + L, level, s["type"] == "beat" and (pri >= 13 or s.get("cold_open"))))
+        t_ += L
+    music_bed(dur, bed, marks)
     out = os.path.join(ep, "episode.mp4")
     sh(["ffmpeg", "-y", "-loglevel", "error", "-i", cut, "-i", bed, "-filter_complex",
         "[1:a]volume=0.35[m];[0:a][m]amix=inputs=2:duration=first:normalize=0[a]", "-map", "0:v", "-map", "[a]",
         "-c:v", "copy", "-c:a", "aac", "-b:a", "192k", out])
     print("wrote", out, f"({dur:.0f} s)")
     youtube_kit(run, ep, norm, used, a.res)
+    if a.shorts:
+        shorts(ep, [(p, s) for (p, done), s in zip(parts, shots) if done() and s["type"] == "beat" and not s.get("cold_open")], a.shorts)
+
+
+def shorts(ep, beats, n):
+    """The strongest beats as vertical 9:16 Shorts: the shot centred on a blurred copy of itself, the caption on top."""
+    from PIL import Image, ImageDraw, ImageFont
+    out = os.path.join(ep, "shorts")
+    os.makedirs(out, exist_ok=True)
+    try:
+        f = ImageFont.truetype("C:/Windows/Fonts/bahnschrift.ttf", 92)
+    except OSError:
+        f = ImageFont.load_default(92)
+    lines = []
+    for k, (p, s) in enumerate(sorted(beats, key=lambda b: -b[1].get("pri", 0))[:n], 1):
+        top = Image.new("RGBA", (1080, 1920), (0, 0, 0, 0))
+        d = ImageDraw.Draw(top)
+        d.rectangle([0, 30, 1080, 230], fill=(8, 10, 14, 210))                    # above the video, clear of its HUD
+        d.text((540, 130), s.get("caption", "").upper(), font=f, fill=(255, 196, 0), anchor="mm", stroke_width=6, stroke_fill=(0, 0, 0))
+        png = os.path.join(out, f"short_{k:02d}.png")
+        top.save(png)
+        dst = os.path.join(out, f"short_{k:02d}.mp4")
+        sh(["ffmpeg", "-y", "-loglevel", "error", "-i", p, "-i", png, "-filter_complex",
+            "[0:v]split[a][b];[a]scale=1080:1920:force_original_aspect_ratio=increase,crop=1080:1920,boxblur=24:2[bg];"
+            "[b]crop=ih*0.75:ih,scale=1080:-2[fg];[bg][fg]overlay=(W-w)/2:(H-h)/2[v];[v][1:v]overlay=0:0[o]",
+            "-map", "[o]", "-map", "0:a?", "-c:v", "libx264", "-crf", "19", "-pix_fmt", "yuv420p", "-c:a", "aac", "-b:a", "160k", dst])
+        lines.append(f"{os.path.basename(dst)}: {s.get('caption', '')} - Day {s.get('day', '')}, {s.get('time', '')} #shorts")
+    open(os.path.join(out, "shorts.txt"), "w", encoding="utf-8").write("\n".join(lines) + "\n")
+    print("wrote", len(lines), "shorts to", out)
+
+
+def thumbnail(fdir, subject, words, length, video, ep, size=18.0):
+    """1280x720: zoom on the subject, cold shadows and a red glow, vignette, a red ring and arrow on them, big words."""
+    from PIL import Image, ImageDraw, ImageEnhance, ImageFilter, ImageFont
+    raw = sorted(glob.glob(os.path.join(fdir, "f_*.png")))
+    tags = json.load(open(os.path.join(fdir, "tags.json")))["tags"] if os.path.exists(os.path.join(fdir, "tags.json")) else {}
+    if raw:
+        k = int(len(raw) * 0.6)
+        img = Image.open(raw[k]).convert("RGB")
+        fr = tags.get(str(k), {})
+        who = subject if subject in fr else next(iter(fr), None)
+    else:
+        png = os.path.join(ep, "thumbnail.png")
+        sh(["ffmpeg", "-y", "-loglevel", "error", "-ss", f"{length * 0.6:.2f}", "-i", video, "-frames:v", "1", png])
+        img, fr, who = Image.open(png).convert("RGB"), {}, None
+    W, H = img.size
+    u, v = (fr[who][0], fr[who][1]) if who else (0.5, 0.5)
+    v = min(1.0, v + 1.2 * 0.85 * (W / size) / H)                       # tags float 2.1 m up: drop ~1.2 m to the body
+    z = 1.45                                                            # zoom in, keeping the subject right of centre
+    cw, ch = W / z, H / z
+    x0 = min(max(u * W - cw * 0.62, 0), W - cw); y0 = min(max(v * H - ch * 0.5, 0), H - ch)
+    img = img.crop((int(x0), int(y0), int(x0 + cw), int(y0 + ch))).resize((1280, 720), Image.LANCZOS)
+    sx, sy = (u * W - x0) / cw * 1280, (v * H - y0) / ch * 720       # the subject in thumbnail pixels
+    img = ImageEnhance.Contrast(img).enhance(1.35)
+    img = ImageEnhance.Color(img).enhance(1.25)
+    img = ImageEnhance.Sharpness(img).enhance(1.4)
+    a = np.asarray(img).astype(np.float32) / 255
+    lum = a.mean(2, keepdims=True)
+    a = a * (1 - 0.35 * (1 - lum)) + np.array([0.02, 0.05, 0.12]) * (1 - lum)          # cold shadows
+    yy, xx = np.mgrid[0:720, 0:1280]
+    d = np.sqrt(((xx - sx) / 520) ** 2 + ((yy - sy) / 360) ** 2)
+    a[..., 0] += 0.22 * np.clip(1 - np.abs(d - 0.55) / 0.35, 0, 1) * (1 - lum[..., 0])  # a red glow round the subject
+    vig = np.clip(((xx - 640) / 640) ** 2 + ((yy - 360) / 360) ** 2 - 0.35, 0, 1)
+    a *= (1 - 0.65 * vig)[..., None]
+    img = Image.fromarray((np.clip(a, 0, 1) * 255).astype(np.uint8))
+    d_ = ImageDraw.Draw(img, "RGBA")
+    r = 70
+    if who:
+        for w_, col in ((22, (255, 40, 40, 70)), (10, (255, 45, 45, 255))):           # the ring, with a soft glow
+            d_.ellipse([sx - r, sy - r, sx + r, sy + r], outline=col, width=w_)
+        ax, ay = 455, 455                                                             # an arrow from the words to them
+        ang = np.arctan2(sy - ay, sx - ax); ex, ey = sx - np.cos(ang) * (r + 14), sy - np.sin(ang) * (r + 14)
+        d_.line([ax, ay, ex, ey], fill=(255, 45, 45, 255), width=14)
+        hx, hy = np.cos(ang), np.sin(ang)
+        d_.polygon([(ex, ey), (ex - 42 * hx + 24 * hy, ey - 42 * hy - 24 * hx), (ex - 42 * hx - 24 * hy, ey - 42 * hy + 24 * hx)],
+                   fill=(255, 45, 45, 255))
+    try:
+        big = ImageFont.truetype("C:/Windows/Fonts/impact.ttf", 170)
+    except OSError:
+        try:
+            big = ImageFont.truetype("C:/Windows/Fonts/bahnschrift.ttf", 170)
+        except OSError:
+            big = ImageFont.load_default(170)
+    for k_, (word, col) in enumerate(zip(words, ((255, 255, 255), (255, 46, 46)))):
+        x_, y_ = 46, 40 + k_ * 175
+        d_.text((x_ + 8, y_ + 10), word, font=big, fill=(0, 0, 0, 170))           # drop shadow
+        d_.text((x_, y_), word, font=big, fill=col, stroke_width=9, stroke_fill=(0, 0, 0))
+    return img
 
 
 def youtube_kit(run, ep, norm, shots, res):
@@ -164,8 +295,8 @@ def youtube_kit(run, ep, norm, shots, res):
     from PIL import Image, ImageDraw, ImageFont
     lens = [float(sh(["ffprobe", "-v", "error", "-show_entries", "format=duration", "-of", "csv=p=0", q]).strip()) for q in norm]
     starts = np.concatenate([[0], np.cumsum(lens)[:-1]])
-    marks = [(0.0, "Cold open")] + [(t, "Day 1" if "simulated" in s["title"] else s["title"] + (f": {s['stage'].capitalize()}" if s.get("stage") else ""))
-                                    for t, s in zip(starts, shots) if s["type"] == "card" and t > 0]
+    marks = [(0.0, "Cold open")] + [(t, s["day_title"].title() + (f": {s['stage'].capitalize()}" if s.get("stage") and s["day_title"].startswith("DAY") else ""))
+                                    for t, s in zip(starts, shots) if s.get("day_title") and t > 0]        # chapters from the day titles
     if len(marks) > 1 and shots and shots[0].get("cold_open") is None:
         marks = marks[1:]
     chapters = [m for k, m in enumerate(marks) if k + 1 == len(marks) or marks[k + 1][0] - m[0] >= 10]   # YouTube: 10 s minimum
@@ -175,29 +306,22 @@ def youtube_kit(run, ep, norm, shots, res):
     start_pop, end_alive = int(stats[0][3]) + int(stats[0][4]), int(stats[-1][3]) + int(stats[-1][4])
     days = int(stats[-1][1])
     span = f"{days} day{'s' if days != 1 else ''}"
-    title = shots[1]["title"] if len(shots) > 1 and shots[1]["type"] == "card" else f"I simulated {span} of a zombie outbreak"
-    desc = [f"{start_pop:,} people. {span}. {end_alive:,} still alive at the end.", "",
+    # Packaging scored with yt-package's title.py: 98/100, "zombie" inside the 40 characters a phone shows, and the
+    # thumbnail says what the title doesn't ("TOLD NO ONE" vs "hidden bites").
+    title = f"Zombie Outbreak Sim: 4 Hidden Bites, {start_pop:,} People, {span.title()}"
+    hook = shots[0].get("narration", "") if shots and shots[0].get("cold_open") else ""
+    desc = ([hook, ""] if hook else []) + [f"{start_pop:,} people. {span}. {end_alive:,} still alive at the end.", "",
             "Every person in this town is simulated: a job, a family, nerve, fitness, what they know and what they fear.",
             "Nobody is scripted. The story is whatever the simulation did.", ""]
     if len(chapters) >= 3:
         desc += ["Chapters"] + [f"{stamp(t)} {name}" for t, name in chapters] + [""]
     desc += ["Made with a custom Python agent simulation, rendered in Blender, narrated with Kokoro TTS. Music is synthesized."]
     open(os.path.join(ep, "youtube.txt"), "w", encoding="utf-8").write(f"TITLE\n{title}\n\nDESCRIPTION\n" + "\n".join(desc) + "\n")
-    # Thumbnail: a frame from the cold open, with the hook in big letters.
-    raw = sorted(glob.glob(os.path.join(os.path.dirname(norm[0]), "frames", "f_*.png")))       # the clean render, no HUD
-    if raw:
-        img = Image.open(raw[int(len(raw) * 0.6)]).convert("RGB").resize((1280, 720))
-    else:
-        png = os.path.join(ep, "thumbnail.png")
-        sh(["ffmpeg", "-y", "-loglevel", "error", "-ss", f"{lens[0] * 0.6:.2f}", "-i", norm[0], "-frames:v", "1", "-vf", "scale=1280:720", png])
-        img = Image.open(png).convert("RGB")
-    d = ImageDraw.Draw(img)
-    try:
-        big, small = ImageFont.truetype("C:/Windows/Fonts/bahnschrift.ttf", 150), ImageFont.truetype("C:/Windows/Fonts/bahnschrift.ttf", 64)
-    except OSError:
-        big, small = ImageFont.load_default(150), ImageFont.load_default(64)
-    d.text((48, 40), span.upper(), font=big, fill=(245, 166, 35), stroke_width=8, stroke_fill=(0, 0, 0))
-    d.text((52, 210), f"{start_pop:,} -> {end_alive:,} ALIVE", font=small, fill=(236, 240, 244), stroke_width=6, stroke_fill=(0, 0, 0))
+    # Thumbnail: the cold open's most dramatic frame, zoomed on its character and graded, with a ring and an arrow on
+    # the person, and three words (a fourth is a grey smear at feed size).
+    fdir = os.path.join(os.path.dirname(norm[0]), "frames")
+    subject = (shots[0].get("focus") or shots[0].get("follow") or "") if shots else ""
+    img = thumbnail(fdir, subject, ("TOLD", "NO ONE"), lens[0], norm[0], ep, shots[0].get("size", 18) if shots else 18)
     img.save(os.path.join(ep, "thumbnail.jpg"), quality=92)
     print("wrote", os.path.join(ep, "youtube.txt"), "and thumbnail.jpg")
 
