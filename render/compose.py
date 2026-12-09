@@ -8,7 +8,7 @@ stage (director.outbreak_stage). Three or more bites in 6 s near --center shake 
 Name tags over every named character in frame, with what they are doing right now.
 Character card (role, state, NERVE / FITNESS / SKILL) for --focus. Captions sit in the phone-safe zone.
 """
-import argparse, bisect, csv, glob, json, os, subprocess, sys
+import argparse, bisect, csv, glob, json, math, os, subprocess, sys
 import numpy as np
 from PIL import Image, ImageDraw, ImageFont
 
@@ -26,6 +26,10 @@ ap.add_argument("--title", default="", help="a day title drawn over the scene fo
 ap.add_argument("--subtitle", default="")
 ap.add_argument("--panel-head", default="", help="a small HUD panel, bottom left: RULE, BE HONEST, YOUR CALL ...")
 ap.add_argument("--panel-text", default="")
+ap.add_argument("--title-hold", action="store_true", help="keep the title up for the whole shot (the ending)")
+ap.add_argument("--follow", default="", help="render3's --follow: compose replays its camera to place sounds")
+ap.add_argument("--push", type=float, default=1.0, help="render3's --push")
+ap.add_argument("--pulse", nargs=3, default=None, metavar=("X", "Y", "LABEL"), help="a radio broadcast from X, Y (m)")
 a = ap.parse_args()
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "sim"))
 from director import outbreak_stage, fix_name  # noqa: E402
@@ -74,6 +78,89 @@ def font(path, px):
 
 
 frames = sorted(glob.glob(os.path.join(a.frames, "f_*.png")))
+
+# Sounds: each one the shot plays (audio.pick: one of a kind, soft) is drawn once where it happens, rings spreading
+# over the ground and a label, so the picture carries the sound instead of the noise.
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import audio, campath  # noqa: E402
+SOUND_LABEL = {"siren": "SIREN", "car_alarm": "CAR ALARM", "fire_alarm": "FIRE ALARM", "scream": "SCREAM", "rifle": "GUNSHOT",
+               "shotgun": "GUNSHOT", "pistol": "GUNSHOT", "dog_bark": "DOG BARKING", "door_bash": "BANGING ON A DOOR",
+               "glass_break": "GLASS BREAKING", "church_bell": "CHURCH BELL", "helicopter": "HELICOPTER", "horn": "CAR HORN",
+               "crash": "CRASH", "generator": "GENERATOR", "music": "MUSIC", "rooster": "ROOSTER", "cow": "COW"}
+SOUND_COL = {"rifle": (255, 170, 60), "shotgun": (255, 170, 60), "pistol": (255, 170, 60), "crash": (255, 170, 60),
+             "scream": (255, 120, 120), "car_alarm": (245, 166, 35), "fire_alarm": (245, 166, 35), "horn": (245, 166, 35),
+             "radio": (120, 220, 160)}
+LIFE = 2.6                                                     # seconds a sound stays drawn
+ground = meta.get("ground")                                    # mapview: an affine top-down board
+if ground is None and a.center:
+    ids = {v["name"]: int(k) for k, v in people.items()}
+    cams = campath.path(a.center, a.size, a.push, len(frames), win["xy"], speed / fps / dt, ids.get(a.follow))
+sounds = audio.pick(a.run, t0, len(frames) / fps, speed, a.center, dt) if a.center else []
+if a.pulse:
+    sounds.append({"sound": "radio", "x": float(a.pulse[0]), "y": float(a.pulse[1]), "lead": 0.5, "label": a.pulse[2]})
+
+
+def to_screen(x, y, k, W, H):
+    if ground is not None:
+        return (ground[0] + ground[1] * x + ground[2] * y) * W, (ground[3] + ground[4] * x + ground[5] * y) * H
+    u, v = campath.project(x, y, 0.0, cams[min(k, len(cams) - 1)], (W, H))
+    return u * W, v * H
+
+
+def draw_sounds(d, k, W, H, s, M):
+    placed = []
+    for snd in sounds:
+        t = k / fps - snd["lead"]
+        if not 0 <= t < LIFE:
+            continue
+        kind = snd["sound"]
+        col = SOUND_COL.get(kind, (120, 200, 255))
+        if kind == "siren":
+            col = (229, 72, 77) if int(t * 4) % 2 == 0 else (70, 130, 255)        # red and blue, like the lights
+        px, py = to_screen(snd["x"], snd["y"], k, W, H)
+        on = 0.03 * W < px < 0.97 * W and 0.06 * H < py < 0.94 * H
+        if on:                                                  # rings on the ground, out from the source
+            ex, ey = to_screen(snd["x"] + 1, snd["y"], k, W, H)
+            fx, fy = to_screen(snd["x"], snd["y"] + 1, k, W, H)
+            R = min(140.0, max(5.0, a.size * 0.45))
+            for j in range(3):
+                tj = t - j * 0.35
+                if not 0 <= tj < 1.6:
+                    continue
+                r = R * (tj / 1.6) ** 0.7
+                th = np.linspace(0, 2 * np.pi, 48)
+                pts = [(px + r * (math.cos(q) * (ex - px) + math.sin(q) * (fx - px)),
+                        py + r * (math.cos(q) * (ey - py) + math.sin(q) * (fy - py))) for q in th]
+                fade = 1 - tj / 1.6
+                d.line(pts, fill=(0, 0, 0, int(120 * fade)), width=max(3, int(10 * s)))     # a dark edge: rings read on any floor
+                d.line(pts, fill=col + (int(240 * fade),), width=max(2, int(5 * s)))
+        al = int(255 * min(1.0, t / 0.25, (LIFE - t) / 0.5))
+        txt = snd.get("label") or SOUND_LABEL.get(kind, kind.replace("_", " ").upper())
+        f_ = font(BOLD, 24 * s)
+        tw = d.textlength(txt, font=f_)
+        w_, h_ = tw + 70 * s, 40 * s
+        bx = min(max(px - w_ / 2, M), W - M - w_)
+        by = min(max(py - h_ - 46 * s, M + 205 * s), H * 0.70)  # clear of the HUD above and the caption below
+        while any(bx < q[2] and q[0] < bx + w_ and by < q[3] and q[1] < by + h_ for q in placed):
+            by += h_ + 6 * s                                    # two sounds from one place: stack the labels
+        placed.append((bx, by, bx + w_, by + h_))
+        d.rounded_rectangle([bx, by, bx + w_, by + h_], int(8 * s), fill=PANEL[:3] + (int(al * 0.82),), outline=col + (al,),
+                            width=max(1, int(2 * s)))
+        ix, iy = bx + 22 * s, by + h_ / 2                       # a speaker with two waves
+        d.polygon([(ix - 9 * s, iy - 5 * s), (ix - 3 * s, iy - 5 * s), (ix + 4 * s, iy - 11 * s), (ix + 4 * s, iy + 11 * s),
+                   (ix - 3 * s, iy + 5 * s), (ix - 9 * s, iy + 5 * s)], fill=col + (al,))
+        for rr in (9, 15):
+            d.arc([ix + 4 * s - rr * s, iy - rr * s, ix + 4 * s + rr * s, iy + rr * s], -45, 45, fill=col + (al,),
+                  width=max(1, int(2 * s)))
+        d.text((bx + 50 * s, iy), txt, font=f_, fill=INK + (al,), anchor="lm")
+        if not on:                                              # off screen: an arrow on the pill toward the source
+            ang = math.atan2(py - (by + h_ / 2), px - (bx + w_ / 2))
+            cxa, cya = bx + w_ / 2 + math.cos(ang) * (w_ / 2 + 14 * s), by + h_ / 2 + math.sin(ang) * (h_ / 2 + 14 * s)
+            tip = [(cxa + math.cos(ang) * 12 * s, cya + math.sin(ang) * 12 * s),
+                   (cxa + math.cos(ang + 2.4) * 10 * s, cya + math.sin(ang + 2.4) * 10 * s),
+                   (cxa + math.cos(ang - 2.4) * 10 * s, cya + math.sin(ang - 2.4) * 10 * s)]
+            d.polygon(tip, fill=col + (al,))
+
 out_dir = os.path.join(a.frames, "hud")
 os.makedirs(out_dir, exist_ok=True)
 for k, fp in enumerate(frames):
@@ -94,6 +181,7 @@ for k, fp in enumerate(frames):
     lay = Image.new("RGBA", img.size, (0, 0, 0, 0))
     d = ImageDraw.Draw(lay)
     M = int(40 * s)
+    draw_sounds(d, k, W, H, s, M)                                # under the HUD
     pw = max(340 * s, d.textlength(a.place.upper(), font=font(BOLD, 26 * s)) + 44 * s)
     d.rounded_rectangle([M, M, M + pw, M + (120 if a.place else 84) * s], int(8 * s), fill=PANEL)
     d.text((M + 22 * s, M + 12 * s), f"DAY {day}", font=font(BOLD, 46 * s), fill=INK)
@@ -110,14 +198,16 @@ for k, fp in enumerate(frames):
     vals = (("ALIVE", int(r["human"]), GREEN), ("INFECTED", int(r["infected"]) + int(r["zombie"]), RED), ("PUT DOWN", int(r["dead"]), (170, 170, 170)))
     if "county_alive" in r:                                     # the whole county, under the town numbers
         cl = f"WHOLE COUNTY:  {int(r['human']) + int(r['infected']) + int(r['county_alive']):,} OF 40,000 ALIVE"
-        d.text((W - M - d.textlength(cl, font=font(BOLD, 22 * s)), M + 112 * s), cl, font=font(BOLD, 22 * s), fill=(200, 205, 210))
+        cx0 = W - M - d.textlength(cl, font=font(BOLD, 22 * s)) - 36 * s
+        d.rounded_rectangle([cx0, M + 110 * s, W - M, M + 146 * s], int(8 * s), fill=PANEL)     # light ground eats bare text
+        d.text((cx0 + 18 * s, M + 116 * s), cl, font=font(BOLD, 22 * s), fill=(200, 205, 210))
     ago = rows[max(0, bisect.bisect_right(ticks, tick - 43200) - 1)]
     stage = outbreak_stage(int(r["human"]), int(r["infected"]), int(r["zombie"]), int(ago["human"]), pop)
     sl = f"OUTBREAK:  {stage}"
     sf = font(BOLD, 24 * s)
     sx = W - M - d.textlength(sl, font=sf) - 36 * s
-    d.rounded_rectangle([sx, M + 146 * s, W - M, M + 186 * s], int(8 * s), fill=PANEL)
-    d.text((sx + 18 * s, M + 153 * s), sl, font=sf, fill=STAGE_COLOUR[stage])
+    d.rounded_rectangle([sx, M + 154 * s, W - M, M + 194 * s], int(8 * s), fill=PANEL)
+    d.text((sx + 18 * s, M + 161 * s), sl, font=sf, fill=STAGE_COLOUR[stage])
     for j, (lab, val, colr) in enumerate(vals):
         x = W - M - (3 - j) * (cw + int(10 * s))
         d.rounded_rectangle([x, M, x + cw, M + 104 * s], int(8 * s), fill=PANEL)
@@ -174,16 +264,17 @@ for k, fp in enumerate(frames):
             d.rounded_rectangle([bx0, yy + 6 * s, bx0 + bw, yy + 20 * s], int(4 * s), fill=(42, 47, 56))
             d.rounded_rectangle([bx0, yy + 6 * s, bx0 + bw * float(val) / 10, yy + 20 * s], int(4 * s), fill=AMBER)
             d.text((bx0 + bw + 12 * s, yy - 2 * s), f"{int(val)}", font=font(BOLD, 24 * s), fill=INK)
-    if a.title and k / fps < 2.6:                               # the day title, over the scene, then it fades
-        al = int(255 * min(1.0, (2.6 - k / fps) / 0.6))
+    if a.title and (a.title_hold or k / fps < 2.6):            # the day title, over the scene, then it fades
+        al = 255 if a.title_hold else int(255 * min(1.0, (2.6 - k / fps) / 0.6))
+        ty = M + 52 * s if ground is not None else H * 0.36     # a map keeps its middle clear: the title goes on top
         tf, sf_ = font(BOLD, 96 * s), font(MONO, 30 * s)
-        d.text((W / 2 + 3 * s, H * 0.36 + 4 * s), a.title, font=tf, fill=(0, 0, 0, int(al * 0.6)), anchor="mm")
-        d.text((W / 2, H * 0.36), a.title, font=tf, fill=INK + (al,), anchor="mm")
+        d.text((W / 2 + 3 * s, ty + 4 * s), a.title, font=tf, fill=(0, 0, 0, int(al * 0.6)), anchor="mm")
+        d.text((W / 2, ty), a.title, font=tf, fill=INK + (al,), anchor="mm")
         if a.subtitle:
             sw = d.textlength(a.subtitle, font=sf_)
-            d.rounded_rectangle([W / 2 - sw / 2 - 16 * s, H * 0.36 + 58 * s, W / 2 + sw / 2 + 16 * s, H * 0.36 + 104 * s],
+            d.rounded_rectangle([W / 2 - sw / 2 - 16 * s, ty + 58 * s, W / 2 + sw / 2 + 16 * s, ty + 104 * s],
                                 int(6 * s), fill=PANEL[:3] + (int(al * 0.82),))
-            d.text((W / 2, H * 0.36 + 81 * s), a.subtitle, font=sf_, fill=AMBER + (al,), anchor="mm")
+            d.text((W / 2, ty + 81 * s), a.subtitle, font=sf_, fill=AMBER + (al,), anchor="mm")
     if a.panel_head and k / fps > 0.8:                         # a rule or a question, in the HUD's own voice
         hf, pf = font(MONO, 20 * s), font(BOLD, 28 * s)
         pw_ = max(d.textlength(a.panel_head, font=hf), d.textlength(a.panel_text, font=pf)) + 40 * s

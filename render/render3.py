@@ -13,6 +13,7 @@ import numpy as np
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import assets  # noqa: E402
+import campath  # noqa: E402
 
 argv = sys.argv[sys.argv.index("--") + 1:] if "--" in sys.argv else []
 ap = argparse.ArgumentParser()
@@ -32,6 +33,7 @@ ap.add_argument("--angle", type=float, nargs=2, default=[58, -40], help="tilt fr
 ap.add_argument("--follow", default="")
 ap.add_argument("--push", type=float, default=1.0)
 ap.add_argument("--radius", type=float, default=0, help="full-detail radius (default from --size)")
+ap.add_argument("--night-fill", action="store_true", help="a close shot at night: more moonlight, so faces read")
 a = ap.parse_args(argv)
 a.run, a.window, a.out = map(os.path.abspath, (a.run, a.window, a.out))
 os.makedirs(a.out, exist_ok=True)
@@ -89,7 +91,7 @@ if os.path.exists(ev_path):
         if e["kind"] == "breach" and "bid" in e:
             breach_in.setdefault(e["bid"], e["tick"])
         elif e["kind"] == "airlift":
-            damage["heli_gone"] = False                      # it's back on the pad for the airlift
+            damage["heli_gone"], damage["heli_lift"] = True, e["tick"]    # it's back on the pad, and lifts off on camera
         elif e["kind"] == "window_broken":
             damage["anim_panes"].setdefault(tuple(e["pane"]), e["tick"])
 damage["sim_cars"] = "v_sub" in win.files
@@ -216,6 +218,8 @@ focus_pts = [tuple(a.center)] + ([tuple(xy[k_, _fid]) for k_ in range(0, len(xy)
 cars = AM.Cars(town, win, focus_pts, vis_r) if damage["sim_cars"] else None
 doors = AM.Doors(town, plan, xy, st, a.center, vis_r, breach_in, damage["breached"], t0)
 glass = AM.Glass(town, town.anim_panes)
+pad = next((f for f in plan.get("features", []) if f["kind"] == "helipad_ground"), None)
+heli = AM.Heli(town, pad, damage.get("heli_lift"))
 flashes = AM.Flashes(coll, a.run, t0, t_end, a.center, vis_r)
 falls = AM.Falls(st, objs, win["down"] if "down" in win.files else None)
 
@@ -313,9 +317,9 @@ def set_time(hour, k=0):
         pass
     bg.inputs["Strength"].default_value = 0.04 + 0.05 * day           # Nishita sky is physically bright: keep it a fill
     night = day < 0.12
-    moon_fill.energy = 0.0 if not night else 0.55                    # a readable blue moonlight: night must not be black
+    moon_fill.energy = 0.0 if not night else 1.5 if a.night_fill else 0.55   # a readable blue moonlight: night must not be black
     moon_fill.color = (0.55, 0.65, 1.0)
-    sc.view_settings.exposure = 0.0 if day > 0.3 else 0.7 * (1 - day / 0.3)   # lift the dark hours
+    sc.view_settings.exposure = 0.0 if day > 0.3 else (1.2 if a.night_fill else 0.7) * (1 - day / 0.3)   # lift the dark hours
     glow = 0.0 if day > 0.3 or not grid else 12.0 * (1 - day / 0.3)
     for mt in town.window_mats:
         b = mt.node_tree.nodes["Principled BSDF"]
@@ -375,7 +379,7 @@ for i in sorted(names, key=lambda i: names[i] != a.follow):        # the followe
     if b0 >= 0 and upstairs_b[b0] and st[0, i] < 4 and not view_fl[b0]:
         view_fl[b0] = fl[0, i]
 tags, flabels = {}, {}
-cx, cy = a.center
+cams = campath.path(a.center, a.size, a.push, frames, xy, ticks_per_frame, follow)   # compose.py replays the same path
 pr = np.random.default_rng(3)
 heading = np.pi + pr.uniform(-0.9, 0.9, n)          # people standing still face roughly toward the camera
 phase = pr.uniform(0, 6.28, n)
@@ -397,17 +401,7 @@ for f in range(frames):
     phase += spd * (a.speed / a.fps) * 4.5
     hour = ((t0 + tf) * DT / 3600) % 24
     set_time(hour, k0)
-    # Camera: fixed / slow drift, or follow a character with smoothing; optional push-in.
-    if follow is not None:
-        tx, ty = float(p[follow, 0]), float(p[follow, 1])
-        cx += (tx - cx) * 0.08 if f else 0
-        cy += (ty - cy) * 0.08 if f else 0
-        if f == 0:
-            cx, cy = tx, ty
-    else:
-        cx, cy = a.center[0] + f * 0.01, a.center[1] + f * 0.006
-    prog = f / max(1, frames - 1)
-    cam_d.ortho_scale = a.size * (1 + (a.push - 1) * (prog * prog * (3 - 2 * prog)))
+    cx, cy, cam_d.ortho_scale = cams[f]                # fixed / slow drift, or a smoothed follow; optional push-in
     cam.location = mathutils.Vector((cx, cy, 0)) - view * 300
     lunging = AM.lunging(p, s, list(objs))
     # Sleepers lie in the nearest free bed within 4 m (else on the floor where they are).
@@ -425,6 +419,7 @@ for f in range(frames):
         cars.update(k0, u, night_now)
     doors.update(f, k0 + u, p, s, ticks_per_frame * a.fps)
     glass.update(t0 + tf, a.speed)
+    heli.update(t0 + tf, a.speed)
     flashes.update(t0 + tf, ticks_per_frame)
     for i, o in objs.items():
         o.hide_render = bool(s[i] == 4 or upper[i])                       # not in Greywater (yet), or upstairs

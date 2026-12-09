@@ -47,11 +47,18 @@ python sim/cast.py --run runs/ep1                               # -> runs/ep1/ca
 python sim/engine.py --days 100 --out runs/ep1 --cast runs/ep1/cast.json
 
 # 3. Shot list with captions and narration
-python sim/director.py --run runs/ep1                           # -> runs/ep1/episode/shots.json   [--minutes 6]
+python sim/director.py --run runs/ep1                           # -> runs/ep1/episode/shots.json   [--minutes 9]
+#   [--days 10] tells only days 1-10 of a longer run; [--name pilot] writes runs/ep1/pilot/ instead
 
 # 4. Render, voice, mix and cut (resumable: finished shots are skipped)
-python make_episode.py --run runs/ep1                           # -> runs/ep1/episode/episode.mp4
-#   [--res 1280 720] [--fps 24] [--samples 16] [--only 0 3] [--blender PATH]
+python make_episode.py --run runs/ep1                           # -> runs/ep1/episode/episode.mp4, youtube.txt,
+#   thumbnail.jpg, shorts/ (vertical cuts of the strongest beats)
+#   [--name pilot] [--shorts 3] [--res 1280 720] [--fps 24] [--samples 16] [--only 0 3] [--blender PATH]
+#   Resumable: finished shots are skipped and an interrupted shot continues from its last frame. Day maps are drawn
+#   by render/mapview.py (Pillow, seconds); every other shot is a Blender render (~15 min each).
+#   --only counts from 0. After changing the HUD (compose.py) or the sound mix (audio.py), bump POST in
+#   make_episode.py: every shot is recomposed and remixed from the frames it already has (minutes, not hours).
+#   Sounds: each shot plays one of each kind it hears, softly, and draws it where it happened (rings and a label).
 ```
 
 The first run of a new town computes navigation caches (`sim/navcache_*.npy`, `sim/roadcache_*.npy`) and takes longer. A 100-day run can take hours.

@@ -40,6 +40,9 @@ def card(title, sub, seconds, res, out_mp4):
         "-vf", "fade=in:0:12,fade=out:st=%.2f:d=0.5" % max(0, seconds - 0.5), "-pix_fmt", "yuv420p", out_mp4])
 
 
+POST = " post2"           # HUD/sound version: bump it and every shot is recomposed and remixed; its frames are kept
+
+
 def music_bed(seconds, out_wav, marks=()):
     """A slow, low drone pad -- tension without a melody (synthesized, no licensing). marks: (start, end, level 0-1,
     hit) per shot: the pad swells with the story, a heartbeat comes in when it is tense, and a low hit lands on
@@ -80,7 +83,7 @@ def music_bed(seconds, out_wav, marks=()):
                     tt = np.arange(n_) / SR
                     rng = np.random.default_rng(int(a_ * 10))
                     x[i:i + n_] += (np.sin(2 * np.pi * 38 * tt) * np.exp(-tt * 2.2) * 0.9
-                                    + rng.standard_normal(n_) * np.exp(-tt * 9) * 0.12)
+                                    + rng.standard_normal(n_) * np.exp(-tt * 9) * 0.05)
     x /= max(1.0, np.abs(x).max() / 0.9)
     sf.write(out_wav, np.stack([x, x], 1).astype(np.float32), SR)
 
@@ -110,7 +113,7 @@ def main():
         final, spec_path = os.path.join(d, "final.mp4"), os.path.join(d, "shot.json")
         spec = json.dumps({**s, "res": a.res, "fps": a.fps, "samples": a.samples, "code": code}, sort_keys=True)
         done = lambda final=final, spec_path=spec_path, spec=spec: (os.path.exists(final) and os.path.exists(spec_path)
-                                                                      and open(spec_path).read() == spec)
+                                                                      and open(spec_path).read() == spec + POST)
         parts.append((final, done))
         if a.only is not None and k not in a.only or done():          # resumable, but only for the very same shot
             continue
@@ -123,7 +126,7 @@ def main():
         print(f"[{k + 1}/{len(shots)}] {s['type']} {s.get('caption', s.get('title', ''))}", flush=True)
         if s["type"] == "card":
             card(s["title"], s.get("sub", ""), s["seconds"], a.res, final)
-            open(spec_path, "w").write(spec)
+            open(spec_path, "w").write(spec + POST)
             continue
         # Narration first: the shot lasts as long as the line needs.
         nar = os.path.join(d, "narration.wav")
@@ -134,11 +137,18 @@ def main():
         minutes = secs * speed / 60 + 0.6
         tick = int(s["tick"])
         day, rem = tick // (30 * 60 * 24) + 1, tick % (30 * 60 * 24)
-        hh, mm = rem // (30 * 60), rem // 30 % 60
+        hh, mm, ss = rem // (30 * 60), rem // 30 % 60, rem % 30 * 2      # to the tick: a whole minute early can miss the moment
         win = os.path.join(d, "window")
-        sh([PY, "-I", os.path.join(ROOT, "sim", "replay.py"), "--run", run, "--day", str(day), "--time", f"{hh:02d}:{mm:02d}",
-            "--minutes", f"{minutes:.2f}", "--out", win])
         frames = os.path.join(d, "frames")
+        # Frames already complete for this very shot (started.json matched): only the HUD and the mix are redone.
+        have = (s["type"] != "map" and os.path.exists(os.path.join(frames, "tags.json")) and os.path.exists(os.path.join(win, "window.npz"))
+                and len(glob.glob(os.path.join(frames, "f_*.png"))) >= int(secs * a.fps))
+        if not have:
+            sh([PY, "-I", os.path.join(ROOT, "sim", "replay.py"), "--run", run, "--day", str(day), "--time", f"{hh:02d}:{mm:02d}:{ss:02d}",
+                "--minutes", f"{minutes:.2f}", "--out", win])
+        if s["type"] == "map":                                        # the town from above: Pillow, seconds not minutes
+            sh([PY, "-I", os.path.join(ROOT, "render", "mapview.py"), "--run", run, "--window", win, "--out", frames,
+                "--seconds", f"{secs:.2f}", "--speed", str(speed), "--fps", str(a.fps), "--res", str(a.res[0]), str(a.res[1])])
         cmd = [BLENDER, "-b", "-P", os.path.join(ROOT, "render", "render3.py"), "--", "--run", run, "--window", win, "--out", frames,
                "--center", str(s["center"][0]), str(s["center"][1]), "--size", str(s["size"]), "--seconds", f"{secs:.2f}",
                "--speed", str(speed), "--fps", str(a.fps), "--res", str(a.res[0]), str(a.res[1]), "--samples", str(a.samples),
@@ -147,15 +157,20 @@ def main():
             cmd += ["--cut"] + [str(c) for c in s["cut"]]
         if s.get("follow"):
             cmd += ["--follow", s["follow"]]
+        if s.get("night_fill"):
+            cmd += ["--night-fill"]
         if s["type"] == "wide":
             cmd += ["--radius", "140"]
-        sh(cmd)
+        if s["type"] != "map" and not have:
+            sh(cmd)
         video = os.path.join(d, "video.mp4")
         sh([PY, "-I", os.path.join(ROOT, "render", "compose.py"), "--run", run, "--window", win, "--frames", frames,
             "--place", s.get("place", ""), "--focus", s.get("focus", ""), "--caption", s.get("caption", ""), "--out", video,
             "--center", str(s["center"][0]), str(s["center"][1]), "--size", str(s["size"]),
             "--title", s.get("day_title", ""), "--subtitle", s.get("day_sub", ""),
-            "--panel-head", s.get("panel_head", ""), "--panel-text", s.get("panel_text", "")])
+            "--panel-head", s.get("panel_head", ""), "--panel-text", s.get("panel_text", ""), "--follow", s.get("follow", ""),
+            "--push", "0.88" if s["type"] != "map" else "1.0"] + (["--title-hold"] if s.get("title_hold") else [])
+           + (["--pulse", *map(str, s["pulse"])] if s.get("pulse") else []))
         sfx = os.path.join(d, "sfx.wav")
         audio.mix_shot(run, tick, secs, speed, s["center"], sfx)
         ins = ["-i", video, "-i", sfx] + (["-i", nar] if os.path.exists(nar) else [])
@@ -163,7 +178,7 @@ def main():
                                         if os.path.exists(nar) else "[s]anull[a]")
         sh(["ffmpeg", "-y", "-loglevel", "error", *ins, "-filter_complex", filt, "-map", "0:v", "-map", "[a]",
             "-c:v", "libx264", "-crf", "18", "-pix_fmt", "yuv420p", "-c:a", "aac", "-b:a", "192k", "-shortest", final])
-        open(spec_path, "w").write(spec)
+        open(spec_path, "w").write(spec + POST)
     # Cut together (cards get silent audio), then lay the music bed under everything.
     norm, used = [], []
     for (p, done), s in zip(parts, shots):
@@ -199,7 +214,7 @@ def main():
         "[1:a]volume=0.35[m];[0:a][m]amix=inputs=2:duration=first:normalize=0[a]", "-map", "0:v", "-map", "[a]",
         "-c:v", "copy", "-c:a", "aac", "-b:a", "192k", out])
     print("wrote", out, f"({dur:.0f} s)")
-    youtube_kit(run, ep, norm, used, a.res)
+    youtube_kit(run, ep, norm, used, a.res, json.load(open(os.path.join(ep, "shots.json"))).get("meta", {}))
     if a.shorts:
         shorts(ep, [(p, s) for (p, done), s in zip(parts, shots) if done() and s["type"] == "beat" and not s.get("cold_open")], a.shorts)
 
@@ -290,7 +305,7 @@ def thumbnail(fdir, subject, words, length, video, ep, size=18.0):
     return img
 
 
-def youtube_kit(run, ep, norm, shots, res):
+def youtube_kit(run, ep, norm, shots, res, meta=None):
     """What the upload needs: chapters (from the day cards), a description and a thumbnail from the cold open."""
     from PIL import Image, ImageDraw, ImageFont
     lens = [float(sh(["ffprobe", "-v", "error", "-show_entries", "format=duration", "-of", "csv=p=0", q]).strip()) for q in norm]
@@ -302,9 +317,11 @@ def youtube_kit(run, ep, norm, shots, res):
     chapters = [m for k, m in enumerate(marks) if k + 1 == len(marks) or marks[k + 1][0] - m[0] >= 10]   # YouTube: 10 s minimum
     chapters = [(0.0, chapters[0][1])] + chapters[1:] if chapters else []
     stamp = lambda t: f"{int(t // 60)}:{int(t % 60):02d}"
-    stats = [l.strip().split(",") for l in open(os.path.join(run, "stats.csv")) if l.endswith("\n")][1:]
-    start_pop, end_alive = int(stats[0][3]) + int(stats[0][4]), int(stats[-1][3]) + int(stats[-1][4])
-    days = int(stats[-1][1])
+    if meta:                                                         # the cut's own span (the run may go on past it)
+        start_pop, end_alive, days = meta["pop"], meta["alive_end"], meta["days"]
+    else:
+        stats = [l.strip().split(",") for l in open(os.path.join(run, "stats.csv")) if l.endswith("\n")][1:]
+        start_pop, end_alive, days = int(stats[0][3]) + int(stats[0][4]), int(stats[-1][3]), int(stats[-1][1])
     span = f"{days} day{'s' if days != 1 else ''}"
     # Packaging scored with yt-package's title.py: 98/100, "zombie" inside the 40 characters a phone shows, and the
     # thumbnail says what the title doesn't ("TOLD NO ONE" vs "hidden bites").
@@ -319,9 +336,14 @@ def youtube_kit(run, ep, norm, shots, res):
     open(os.path.join(ep, "youtube.txt"), "w", encoding="utf-8").write(f"TITLE\n{title}\n\nDESCRIPTION\n" + "\n".join(desc) + "\n")
     # Thumbnail: the cold open's most dramatic frame, zoomed on its character and graded, with a ring and an arrow on
     # the person, and three words (a fourth is a grey smear at feed size).
-    fdir = os.path.join(os.path.dirname(norm[0]), "frames")
-    subject = (shots[0].get("focus") or shots[0].get("follow") or "") if shots else ""
-    img = thumbnail(fdir, subject, ("TOLD", "NO ONE"), lens[0], norm[0], ep, shots[0].get("size", 18) if shots else 18)
+    pick = next((k for k, s in enumerate(shots) if "never told anyone" in s.get("narration", "")), None)   # a hidden bite
+    words = ("TOLD", "NO ONE")
+    if pick is None:
+        pick = next((k for k, s in enumerate(shots) if s.get("kind") == "first_turn"), 0)
+        words = ("PATIENT", "ZERO") if shots and shots[pick].get("kind") == "first_turn" else words
+    s0 = shots[pick] if shots else {}
+    fdir = os.path.join(os.path.dirname(norm[pick]), "frames")
+    img = thumbnail(fdir, s0.get("focus") or s0.get("follow") or "", words, lens[pick], norm[pick], ep, s0.get("size", 18))
     img.save(os.path.join(ep, "thumbnail.jpg"), quality=92)
     print("wrote", os.path.join(ep, "youtube.txt"), "and thumbnail.jpg")
 

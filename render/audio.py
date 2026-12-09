@@ -66,16 +66,17 @@ def synth(kind):
         return x
     if kind == "car_alarm":
         t = np.arange(n(4)) / SR
-        f = np.where((t * 2) % 1 < 0.5, 900, 1350)
-        return np.sign(np.sin(2 * np.pi * np.cumsum(f) / SR)) * 0.35
+        f = np.where((t * 2) % 1 < 0.5, 700, 950)
+        return _lp(np.sign(np.sin(2 * np.pi * np.cumsum(f) / SR)), 14) * 0.3          # rounded: a distant chirp
     if kind in ("siren",):
         t = np.arange(n(4)) / SR
-        f = 900 + 500 * np.sin(2 * np.pi * 0.5 * t)
-        return np.sin(2 * np.pi * np.cumsum(f) / SR) * 0.6
+        f = 620 + 230 * np.sin(2 * np.pi * 0.35 * t - np.pi / 2)           # a slow, low wail from across town
+        v = np.sin(2 * np.pi * np.cumsum(f) / SR) + 0.3 * np.sin(4 * np.pi * np.cumsum(f) / SR)
+        return _lp(v, 6) * np.minimum(1, t / 0.6) * 0.5
     if kind == "fire_alarm":
         t = np.arange(n(3)) / SR
         ring = np.sign(np.sin(2 * np.pi * 18 * t)) * 0.5 + 0.5
-        return (np.sin(2 * np.pi * 1100 * t) + 0.5 * np.sin(2 * np.pi * 2300 * t)) * ring * 0.4
+        return (np.sin(2 * np.pi * 900 * t) + 0.3 * np.sin(2 * np.pi * 1800 * t)) * _lp(ring, 200) * 0.3
     if kind == "church_bell":
         t = np.arange(n(6)) / SR
         x = np.zeros_like(t)
@@ -117,7 +118,7 @@ def synth(kind):
     if kind == "horn":
         t = np.arange(n(1.2)) / SR
         v = sum(np.sign(np.sin(2 * np.pi * f * t)) * 0.3 for f in (415, 523))       # two-tone car horn
-        return _lp(v, 4) * np.minimum(1, t / 0.02) * np.minimum(1, (1.2 - t) / 0.05)
+        return _lp(v, 12) * np.minimum(1, t / 0.02) * np.minimum(1, (1.2 - t) / 0.05)
     if kind == "engine":
         t = np.arange(n(2.0)) / SR
         f = 38 + 6 * np.sin(2 * np.pi * 0.7 * t)
@@ -169,39 +170,52 @@ def sound_log(run):
     return _log[run]
 
 
-def mix_shot(run, t0_tick, seconds, speed, center, out_wav, dt=2.0):
-    """Every logged sound in the shot's time window, placed by distance from the camera centre."""
-    from sound_table import SOUND
-    sfx = bank()
-    n = int(seconds * SR)
-    track = np.zeros(n)
-    t1 = t0_tick + seconds * speed / dt
-    hour = (t0_tick * dt / 3600) % 24
-    track += ambient(seconds, hour < 6 or hour >= 20)
+QUIET = {"running", "engine"}                 # constant texture under everything, not moments: never mixed or drawn
+LEVEL = {"siren": 0.3, "car_alarm": 0.25, "fire_alarm": 0.25, "horn": 0.3, "generator": 0.25, "music": 0.3,
+         "rifle": 0.55, "shotgun": 0.55, "pistol": 0.5, "scream": 0.4}       # the rest: 0.45 (narration sits on top at 1.6)
+ONCE_S = 2.6                                   # a long sound is a short cue: the picture shows the rest
+
+
+def pick(run, t0_tick, seconds, speed, center, dt=2.0, most=3):
+    """The sounds a shot uses: one of each kind (its loudest), at most `most` kinds, so a shot never turns into noise.
+    compose.py draws the same ones on screen. -> [{sound, x, y, lead (video s into the shot), gain}]"""
     ticks, rows = sound_log(run)
+    t1 = t0_tick + seconds * speed / dt
+    best = {}
     # Look back an hour: an alarm or generator that started before the shot is still sounding in it.
     for e in rows[bisect.bisect_left(ticks, t0_tick - 3600 / dt):bisect.bisect_right(ticks, t1)]:
-        if e["tick"] + e.get("dur_s", 4) / dt < t0_tick - 2:
+        dur = e.get("dur_s", 4)
+        if e["sound"] in QUIET or e["tick"] + dur / dt < t0_tick - 2:
             continue                                                # over before the shot starts
-        d = max(5.0, math.hypot(e["x"] - center[0], e["y"] - center[1]))
-        level = e["db"] - 20 * math.log10(d)                       # what the camera would hear
-        gain = 10 ** ((level - 70) / 20)
-        if gain < 0.01:
-            continue
-        clip = sfx.get(e["sound"])
-        lead = (e["tick"] - t0_tick) * dt / speed                  # seconds into the shot it starts (< 0: already going)
-        start = int(max(0.0, lead) * SR)
-        if clip is None or start >= n:
-            continue
-        long_ = e.get("dur_s", 4) > 10
-        if lead < 0 and not long_:
+        if e["tick"] < t0_tick and dur <= 10:
             continue                                                # a short bang that started earlier is over
-        loops = int(min(e.get("dur_s", 4), seconds * speed - min(0.0, lead)) / (len(clip) / SR)) + 2 if long_ else 1
-        seg = np.tile(clip, loops)
-        skip = int(-min(0.0, lead) * SR) % len(clip) if long_ else 0         # join a looping sound mid-cycle
-        left = (e["tick"] + e.get("dur_s", 4) / dt - t0_tick) * dt / speed if long_ else seconds   # long ones stop on time
-        seg = seg[skip:skip + min(n - start, int(max(0.0, left) * SR) - start)] * min(gain, 1.5)
-        track[start:start + len(seg)] += _lp(seg, int(1 + min(30, d / 15)))   # distance muffles highs
+        d = max(5.0, math.hypot(e["x"] - center[0], e["y"] - center[1]))
+        gain = 10 ** ((e["db"] - 20 * math.log10(d) - 70) / 20)    # what the camera would hear
+        lead = max(0.0, (e["tick"] - t0_tick) * dt / speed)
+        if gain < 0.03 or lead > seconds - 1.0:
+            continue
+        if gain > best.get(e["sound"], {}).get("gain", 0):
+            best[e["sound"]] = {"sound": e["sound"], "x": e["x"], "y": e["y"], "lead": lead, "gain": gain, "d": d}
+    return sorted(best.values(), key=lambda s: -s["gain"])[:most]
+
+
+def mix_shot(run, t0_tick, seconds, speed, center, out_wav, dt=2.0):
+    """The shot's ambient bed plus each picked sound once, soft, placed by its distance from the camera centre."""
+    sfx = bank()
+    n = int(seconds * SR)
+    hour = (t0_tick * dt / 3600) % 24
+    track = ambient(seconds, hour < 6 or hour >= 20)
+    for s in pick(run, t0_tick, seconds, speed, center, dt):
+        clip = sfx.get(s["sound"])
+        if clip is None:
+            continue
+        seg = clip[:int(ONCE_S * SR)].copy()
+        fade = min(len(seg), int(0.6 * SR))
+        seg[-fade:] *= np.linspace(1, 0, fade)                      # trimmed sounds end softly, never cut
+        seg[:int(0.02 * SR)] *= np.linspace(0, 1, int(0.02 * SR))[:len(seg)]
+        start = int(s["lead"] * SR)
+        seg = _lp(seg[:n - start], int(1 + min(30, s["d"] / 15))) * min(s["gain"], 1.0) * LEVEL.get(s["sound"], 0.45)   # distance muffles highs
+        track[start:start + len(seg)] += seg
     peak = np.abs(track).max()
     if peak > 0.95:
         track *= 0.95 / peak
@@ -211,7 +225,7 @@ def mix_shot(run, t0_tick, seconds, speed, center, out_wav, dt=2.0):
 _tts = None
 
 
-def narrate(text, out_wav, voice="am_michael", speed=0.95):
+def narrate(text, out_wav, voice="am_michael", speed=1.05):          # ~155 words a minute, the format's pace
     """Kokoro TTS (local, free). Returns seconds of speech."""
     global _tts
     if _tts is None:

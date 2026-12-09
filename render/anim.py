@@ -223,6 +223,38 @@ class Glass:
                 o.rotation_euler = tuple(float(a) * tt for a in sh["spin"]) if t < t_land else (0, 0, float(sh["spin"][2]))
 
 
+class Heli:
+    """The airlift: the helicopter sits on the pad, rotor turning, lifts off at the logged tick and climbs out of shot."""
+
+    def __init__(self, town, pad, tick):
+        self.tick, self.root = tick, None
+        if pad is None or tick is None:
+            return
+        g, dark = town.m("#4b5320", rough=0.5, metal=0.2), town.m("#2b2b2b")
+        self.root = bpy.data.objects.new("heli", None)
+        town.coll.objects.link(self.root)
+        self.x0, self.y0 = pad["x"] + pad["w"] / 2, pad["y"] + pad["h"] / 2
+        self.root.location = (self.x0, self.y0, 0)
+        for k, (loc, size, mat) in enumerate((((0, 0, 0.6), (5.0, 2.0, 2.0), g), ((2.2, 0, 1.0), (1.4, 1.8, 1.2), town.m("#1b2733", "glass")),
+                                              ((-5.0, 0, 1.6), (6.0, 0.5, 0.6), g), ((-7.8, 0, 1.6), (0.8, 0.1, 1.8), g),
+                                              ((0, -0.9, 0), (4.0, 0.12, 0.12), dark), ((0, 0.9, 0), (4.0, 0.12, 0.12), dark),
+                                              ((0, 0, 2.6), (0.4, 0.4, 0.4), dark))):
+            box_obj(f"heli{k}", *size, mat, town.coll, parent=self.root).location = loc
+        self.rotor = bpy.data.objects.new("rotor", None)
+        town.coll.objects.link(self.rotor)
+        self.rotor.parent, self.rotor.location = self.root, (0, 0, 3.0)
+        for a in (0.0, math.pi / 2):
+            box_obj("blade", 13.0, 0.35, 0.06, town.m("#1e1e1e"), town.coll, parent=self.rotor).rotation_euler = (0, 0, a)
+
+    def update(self, tick_now, speed):
+        if self.root is None:
+            return
+        self.rotor.rotation_euler = (0, 0, tick_now * DT / speed * 11.0)     # ~2 turns a video second: reads as spinning
+        t = max(0.0, (tick_now - self.tick) * DT - 2.0)                    # sim seconds since the skids left the pad
+        self.root.location = (self.x0 + 0.12 * t * t, self.y0, min(150.0, 0.45 * t * t))
+        self.root.rotation_euler = (0, min(0.25, 0.02 * t), 0)               # nose down as it picks up speed
+
+
 class Flashes:
     """Muzzle flashes at every logged gunshot in the shot."""
 

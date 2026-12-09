@@ -13,14 +13,14 @@ import engine  # noqa: E402
 ap = argparse.ArgumentParser()
 ap.add_argument("--run", required=True)
 ap.add_argument("--day", type=int, required=True)
-ap.add_argument("--time", default="00:00", help="HH:MM")
+ap.add_argument("--time", default="00:00", help="HH:MM or HH:MM:SS")
 ap.add_argument("--minutes", type=float, default=5)
 ap.add_argument("--seed", type=int, default=7)
 ap.add_argument("--out", required=True)
 a = ap.parse_args()
 
-hh, mm = map(int, a.time.split(":"))
-t_start = (a.day - 1) * engine.TICKS_PER_DAY + (hh * 60 + mm) * engine.TICKS_PER_MIN
+hh, mm, ss = (list(map(int, a.time.split(":"))) + [0])[:3]
+t_start = (a.day - 1) * engine.TICKS_PER_DAY + (hh * 60 + mm) * engine.TICKS_PER_MIN + ss * engine.TICKS_PER_MIN // 60
 t_end = t_start + int(a.minutes * engine.TICKS_PER_MIN)
 cps = sorted(glob.glob(os.path.join(a.run, "checkpoints", "t*.pkl")))
 cp = max((c for c in cps if int(os.path.basename(c)[1:9]) <= t_start), default=None)
