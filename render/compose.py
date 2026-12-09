@@ -22,6 +22,7 @@ ap.add_argument("--caption", default="")
 ap.add_argument("--out", required=True)
 ap.add_argument("--center", type=float, nargs=2, help="shot centre (m): only bites near it shake the frame")
 ap.add_argument("--size", type=float, default=18)
+ap.add_argument("--seconds", type=float, default=0, help="the shot's length as the mix uses it (default: frames / fps)")
 ap.add_argument("--title", default="", help="a day title drawn over the scene for the first seconds (e.g. DAY 3)")
 ap.add_argument("--subtitle", default="")
 ap.add_argument("--panel-head", default="", help="a small HUD panel, bottom left: RULE, BE HONEST, YOUR CALL ...")
@@ -93,9 +94,9 @@ SOUND_COL = {"rifle": (255, 170, 60), "shotgun": (255, 170, 60), "pistol": (255,
 LIFE = 2.6                                                     # seconds a sound stays drawn
 ground = meta.get("ground")                                    # mapview: an affine top-down board
 if ground is None and a.center:
-    ids = {v["name"]: int(k) for k, v in people.items()}
-    cams = campath.path(a.center, a.size, a.push, len(frames), win["xy"], speed / fps / dt, ids.get(a.follow))
-sounds = audio.pick(a.run, t0, len(frames) / fps, speed, a.center, a.size, dt) if a.center else []
+    cams = campath.path(a.center, a.size, a.push, len(frames), win["xy"], speed / fps / dt,
+                        by_name.get(a.follow, (None,))[0])            # render3 follows by the shown name (fix_name), so do we
+sounds = audio.pick(a.run, t0, a.seconds or len(frames) / fps, speed, a.center, a.size, dt) if a.center else []   # what the mix plays
 if a.pulse:
     sounds.append({"sound": "radio", "x": float(a.pulse[0]), "y": float(a.pulse[1]), "lead": 0.5, "label": a.pulse[2]})
 

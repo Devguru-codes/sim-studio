@@ -21,26 +21,10 @@ def sh(cmd, **kw):
     return r.stdout
 
 
-def card(title, sub, seconds, res, out_mp4):
-    from PIL import Image, ImageDraw, ImageFont
-    W, H = res
-    img = Image.new("RGB", (W, H), (10, 12, 16))
-    d = ImageDraw.Draw(img)
-    def font(px):
-        try:
-            return ImageFont.truetype("C:/Windows/Fonts/bahnschrift.ttf", px)
-        except OSError:                                   # not on Windows: Pillow's built-in font
-            return ImageFont.load_default(px)
-    f1, f2 = font(int(H * 0.085)), font(int(H * 0.04))
-    d.text((W / 2, H * 0.44), title.upper(), font=f1, fill=(236, 240, 244), anchor="mm")
-    d.text((W / 2, H * 0.58), sub, font=f2, fill=(245, 166, 35), anchor="mm")
-    png = out_mp4.replace(".mp4", ".png")
-    img.save(png)
-    sh(["ffmpeg", "-y", "-loglevel", "error", "-loop", "1", "-i", png, "-t", f"{seconds:.2f}", "-r", "24",
-        "-vf", "fade=in:0:12,fade=out:st=%.2f:d=0.5" % max(0, seconds - 0.5), "-pix_fmt", "yuv420p", out_mp4])
-
-
-POST = " post4"           # HUD/sound version: bump it and every shot is recomposed and remixed; its frames are kept
+POST = " post5"           # HUD/sound version: bump it and every shot is recomposed and remixed; its frames are kept
+# What a shot's frames depend on. Anything else (caption, character card, panel, priority) only redoes the HUD and the mix.
+FRAME_KEYS = ("type", "tick", "speed", "center", "size", "cut", "follow", "night_fill", "narration", "seconds",
+              "res", "fps", "samples", "code")
 
 
 def music_bed(seconds, out_wav, marks=()):
@@ -120,14 +104,15 @@ def main():
         if os.path.exists(final):
             os.remove(final)                                          # this number now holds a different shot
         started = os.path.join(d, "started.json")                     # frames on disk belong to this shot?
-        if not os.path.exists(started) or open(started).read() != spec:
+        fspec = {key: json.loads(spec).get(key) for key in FRAME_KEYS}
+        try:
+            old = json.load(open(started))                            # older runs saved the whole spec: same keys inside
+        except (OSError, ValueError):
+            old = None
+        if old is None or any(old.get(key) != fspec[key] for key in FRAME_KEYS):
             shutil.rmtree(os.path.join(d, "frames"), ignore_errors=True)
-            open(started, "w").write(spec)
-        print(f"[{k + 1}/{len(shots)}] {s['type']} {s.get('caption', s.get('title', ''))}", flush=True)
-        if s["type"] == "card":
-            card(s["title"], s.get("sub", ""), s["seconds"], a.res, final)
-            open(spec_path, "w").write(spec + POST)
-            continue
+            open(started, "w").write(json.dumps(fspec, sort_keys=True))
+        print(f"[{k + 1}/{len(shots)}] {s['type']} {s.get('caption', '')}", flush=True)
         # Narration first: the shot lasts as long as the line needs.
         nar = os.path.join(d, "narration.wav")
         secs = s["seconds"]
@@ -140,9 +125,15 @@ def main():
         hh, mm, ss = rem // (30 * 60), rem // 30 % 60, rem % 30 * 2      # to the tick: a whole minute early can miss the moment
         win = os.path.join(d, "window")
         frames = os.path.join(d, "frames")
+        wnp = os.path.join(win, "window.npz")
+        if os.path.exists(wnp):
+            with np.load(wnp) as z:                                   # closed at once: replay may rewrite it (Windows locks)
+                stale = int(z["t0"]) != tick                          # made before shots started on their exact tick
+            if stale:
+                shutil.rmtree(frames, ignore_errors=True)
         # Frames already complete for this very shot (started.json matched): only the HUD and the mix are redone.
-        have = (s["type"] != "map" and os.path.exists(os.path.join(frames, "tags.json")) and os.path.exists(os.path.join(win, "window.npz"))
-                and len(glob.glob(os.path.join(frames, "f_*.png"))) >= int(secs * a.fps))
+        have = (s["type"] != "map" and os.path.exists(os.path.join(frames, "tags.json")) and os.path.exists(wnp)
+                and len(glob.glob(os.path.join(frames, "f_*.png"))) >= int(float(f"{secs:.2f}") * a.fps))   # render3's own count
         if not have:
             sh([PY, "-I", os.path.join(ROOT, "sim", "replay.py"), "--run", run, "--day", str(day), "--time", f"{hh:02d}:{mm:02d}:{ss:02d}",
                 "--minutes", f"{minutes:.2f}", "--out", win])
@@ -169,7 +160,7 @@ def main():
             "--center", str(s["center"][0]), str(s["center"][1]), "--size", str(s["size"]),
             "--title", s.get("day_title", ""), "--subtitle", s.get("day_sub", ""),
             "--panel-head", s.get("panel_head", ""), "--panel-text", s.get("panel_text", ""), "--follow", s.get("follow", ""),
-            "--push", "0.88" if s["type"] != "map" else "1.0"] + (["--title-hold"] if s.get("title_hold") else [])
+            "--push", "0.88" if s["type"] != "map" else "1.0", "--seconds", f"{secs:.2f}"] + (["--title-hold"] if s.get("title_hold") else [])
            + (["--pulse", *map(str, s["pulse"])] if s.get("pulse") else []))
         sfx = os.path.join(d, "sfx.wav")
         audio.mix_shot(run, tick, secs, speed, s["center"], s["size"], sfx)
@@ -179,7 +170,7 @@ def main():
         sh(["ffmpeg", "-y", "-loglevel", "error", *ins, "-filter_complex", filt, "-map", "0:v", "-map", "[a]",
             "-c:v", "libx264", "-crf", "18", "-pix_fmt", "yuv420p", "-c:a", "aac", "-b:a", "192k", "-shortest", final])
         open(spec_path, "w").write(spec + POST)
-    # Cut together (cards get silent audio), then lay the music bed under everything.
+    # Cut together (a clip without sound gets silence), then lay the music bed under everything.
     norm, used = [], []
     for (p, done), s in zip(parts, shots):
         if not done():
@@ -203,7 +194,7 @@ def main():
     t_, marks = 0.0, []
     for L, s in zip(lens, used):                                    # how tense each stretch of the cut is
         pri = s.get("pri", 0)
-        level = 0.25 if s["type"] == "card" else 0.45 if s["type"] == "wide" else min(1.0, max(0.3, (pri - 4) / 10))
+        level = 0.45 if s["type"] == "wide" else min(1.0, max(0.3, (pri - 4) / 10))
         if s.get("cold_open"):
             level = 1.0
         marks.append((t_, t_ + L, level, s["type"] == "beat" and (pri >= 13 or s.get("cold_open"))))
@@ -229,7 +220,7 @@ def shorts(ep, beats, n):
     except OSError:
         f = ImageFont.load_default(92)
     lines = []
-    for k, (p, s) in enumerate(sorted(beats, key=lambda b: -b[1].get("pri", 0))[:n], 1):
+    for k, (p, s) in enumerate(sorted(beats, key=lambda b: (-b[1].get("base", b[1].get("pri", 0)), -b[1].get("pri", 0)))[:n], 1):
         top = Image.new("RGBA", (1080, 1920), (0, 0, 0, 0))
         d = ImageDraw.Draw(top)
         d.rectangle([0, 30, 1080, 230], fill=(8, 10, 14, 210))                    # above the video, clear of its HUD
@@ -306,7 +297,7 @@ def thumbnail(fdir, subject, words, length, video, ep, size=18.0):
 
 
 def youtube_kit(run, ep, norm, shots, res, meta=None):
-    """What the upload needs: chapters (from the day cards), a description and a thumbnail from the cold open."""
+    """What the upload needs: chapters (from the day titles), a description and a thumbnail."""
     from PIL import Image, ImageDraw, ImageFont
     lens = [float(sh(["ffprobe", "-v", "error", "-show_entries", "format=duration", "-of", "csv=p=0", q]).strip()) for q in norm]
     starts = np.concatenate([[0], np.cumsum(lens)[:-1]])

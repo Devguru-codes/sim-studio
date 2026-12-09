@@ -244,8 +244,6 @@ def main():
         top = max(later, key=lambda c: (BEATS[c[1]["kind"]][0], c[0]))      # the biggest event, not the hero's smallest
         shots.append({"type": "beat", "cold_open": True, **beat_shot(plan, top[1], named, cast_ids | {hero}, fmt, top[0]), "narration": hook})
     span = f"{days} day{'s' if days != 1 else ''}"
-    # The title card keeps the YouTube title's promise (people, hidden bites, days) in different words.
-
     # The turn (0:15-0:45): say what this is, over the whole town at midnight, then the story starts.
     shots.append({"type": "wide", "day": 1, "time": "00:00", "tick": 0, "seconds": SETUP_S, "speed": 30.0, "center": [320, 230],
                   "size": 190, "cut": [], "follow": "", "focus": "", "place": "GREYWATER", "caption": "Greywater, midnight",
@@ -339,7 +337,7 @@ def main():
     os.makedirs(out, exist_ok=True)
     meta = {"days": days, "pop": pop, "alive_end": int(stats[-1][3]) if stats else pop}
     json.dump({"cast": cast, "hero": named.get(hero, ""), "meta": meta, "shots": shots}, open(os.path.join(out, "shots.json"), "w"), indent=1)
-    total = sum(s["seconds"] if s["type"] == "card" else shot_seconds(s.get("pri", 0), s.get("narration", "")) for s in shots)
+    total = sum(shot_seconds(s.get("pri", 0), s.get("narration", "")) for s in shots)
     print(f"{len(shots)} shots, ~{total / 60:.1f} min")
     for s in shots:
         print(s["type"], s.get("day", ""), s.get("time", ""), s.get("caption", s.get("title", "")))
@@ -425,13 +423,15 @@ def beat_shot(plan, e, named, cast_ids, fmt, pri=None):
     if e["kind"] in MAP_KINDS:
         cx, cy, size, speed, inside, follow, b = 500, 270, 1000, 20.0, False, "", None
     if e["kind"] == "power_out":                                   # the whole town going dark, not one building
-        cx, cy, size, speed, inside, follow = 300, 190, 150, 4.0, False, ""
+        cx, cy, size, speed, inside, follow, b = 300, 190, 150, 4.0, False, "", None
+    town_wide = e["kind"] in MAP_KINDS or e["kind"] == "power_out"      # no one person to put a card on
     lead = int(3 * speed / 2)                                    # start ~3 screen-seconds before the moment, so it happens on camera
     shot = {"day": e["day"], "time": e["time"], "tick": max(0, e["tick"] - lead), "seconds": beat_seconds(pri), "speed": speed,
             "center": [cx, cy], "size": size,
-            "cut": [b["id"]] if (inside and b) else [], "follow": follow, "focus": named.get(who, "") if who in cast_ids and follow else "",
-            "place": (b.get("name") or b["kind"]).upper() if b else ("CAMP GREYWATER" if e["kind"] == "airlift" else ""),
-            "caption": cap, "narration": fmt(e, nar), "kind": e["kind"], "pri": pri}
+            "cut": [b["id"]] if (inside and b) else [], "follow": follow,
+            "focus": named.get(who, "") if who in cast_ids and not town_wide else "",
+            "place": (b.get("name") or b["kind"]).upper() if b else {"airlift": "CAMP GREYWATER", "power_out": "GREYWATER"}.get(e["kind"], ""),
+            "caption": cap, "narration": fmt(e, nar), "kind": e["kind"], "pri": pri, "base": base}
     if e["kind"] in MAP_KINDS:
         shot["type"] = "map"
         if e["kind"].startswith("broadcast") or e["kind"] == "base_silent":

@@ -56,7 +56,8 @@ python make_episode.py --run runs/ep1                           # -> runs/ep1/ep
 #   [--name pilot] [--shorts 3] [--res 1280 720] [--fps 24] [--samples 16] [--only 0 3] [--blender PATH]
 #   Resumable: finished shots are skipped and an interrupted shot continues from its last frame. Day maps are drawn
 #   by render/mapview.py (Pillow, seconds); every other shot is a Blender render (~15 min each).
-#   --only counts from 0. After changing the HUD (compose.py) or the sound mix (audio.py), bump POST in
+#   --only counts from 0. A shot's frames are redone only when what they show changes (FRAME_KEYS in make_episode.py);
+#   a new caption, card or panel only redoes the HUD. After changing the HUD (compose.py) or the sound mix (audio.py), bump POST in
 #   make_episode.py: every shot is recomposed and remixed from the frames it already has (minutes, not hours).
 #   Sounds: only ones made inside the frame, one of each kind, softly, drawn where they happened (rings and a label).
 ```
@@ -77,6 +78,7 @@ python -I sim/test_replay.py runs/ep1      # busy hour from the middle of a fini
 python -I sim/test_replay.py --resume      # a killed and resumed run must match an unbroken one (~8 min)
 python -I sim/test_replay.py --supplies    # power cut, dry taps, spoiling and rationing happen on time (~6 min)
 python -I sim/test_director.py             # narration: no placeholder names, no "29.0 hours", no line twice (<1 s)
+python -I render/test_render.py            # sounds: only on-screen ones, one of a kind; the camera projection (<1 s)
 
 # Render a single shot by hand (see the docstring in render/render3.py for all flags)
 blender -b -P render/render3.py -- --run runs/ep1 --window runs/ep1/shots/test --out renders/test --center 300 120 --size 40
