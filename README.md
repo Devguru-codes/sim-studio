@@ -59,6 +59,7 @@ python make_episode.py --run runs/ep1                           # -> runs/ep1/ep
 #   --only counts from 0. A shot's frames are redone only when what they show changes (FRAME_KEYS in make_episode.py);
 #   a new caption, card or panel only redoes the HUD. After changing the HUD (compose.py) or the sound mix (audio.py), bump POST in
 #   make_episode.py: every shot is recomposed and remixed from the frames it already has (minutes, not hours).
+#   After changing the map board (mapview.py: colours, labels, legend), bump MAP_POST: only the map shots are redrawn.
 #   Sounds: only ones made inside the frame, one of each kind, softly, drawn where they happened (rings and a label).
 ```
 

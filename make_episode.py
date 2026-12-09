@@ -22,6 +22,7 @@ def sh(cmd, **kw):
 
 
 POST = " post5"           # HUD/sound version: bump it and every shot is recomposed and remixed; its frames are kept
+MAP_POST = " map2"        # the map board's version (mapview.py): bump it and only the map shots are redrawn
 # What a shot's frames depend on. Anything else (caption, character card, panel, priority) only redoes the HUD and the mix.
 FRAME_KEYS = ("type", "tick", "speed", "center", "size", "cut", "follow", "night_fill", "narration", "seconds",
               "res", "fps", "samples", "code")
@@ -96,8 +97,9 @@ def main():
         os.makedirs(d, exist_ok=True)
         final, spec_path = os.path.join(d, "final.mp4"), os.path.join(d, "shot.json")
         spec = json.dumps({**s, "res": a.res, "fps": a.fps, "samples": a.samples, "code": code}, sort_keys=True)
-        done = lambda final=final, spec_path=spec_path, spec=spec: (os.path.exists(final) and os.path.exists(spec_path)
-                                                                      and open(spec_path).read() == spec + POST)
+        post = POST + (MAP_POST if s["type"] == "map" else "")
+        done = lambda final=final, spec_path=spec_path, spec=spec, post=post: (os.path.exists(final) and os.path.exists(spec_path)
+                                                                                and open(spec_path).read() == spec + post)
         parts.append((final, done))
         if a.only is not None and k not in a.only or done():          # resumable, but only for the very same shot
             continue
@@ -169,7 +171,7 @@ def main():
                                         if os.path.exists(nar) else "[s]anull[a]")
         sh(["ffmpeg", "-y", "-loglevel", "error", *ins, "-filter_complex", filt, "-map", "0:v", "-map", "[a]",
             "-c:v", "libx264", "-crf", "18", "-pix_fmt", "yuv420p", "-c:a", "aac", "-b:a", "192k", "-shortest", final])
-        open(spec_path, "w").write(spec + POST)
+        open(spec_path, "w").write(spec + post)
     # Cut together (a clip without sound gets silence), then lay the music bed under everything.
     norm, used = [], []
     for (p, done), s in zip(parts, shots):
