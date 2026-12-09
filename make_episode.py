@@ -165,25 +165,23 @@ def main():
             "--push", "0.88" if s["type"] != "map" else "1.0", "--seconds", f"{secs:.2f}"] + (["--title-hold"] if s.get("title_hold") else [])
            + (["--pulse", *map(str, s["pulse"])] if s.get("pulse") else []))
         sfx = os.path.join(d, "sfx.wav")
-        audio.mix_shot(run, tick, secs, speed, s["center"], s["size"], sfx)
+        audio.mix_shot(run, tick, secs, speed, s["center"], s["size"], sfx,
+                       picks=json.load(open(os.path.join(d, "sounds.json"))))     # what compose drew, nothing else
         ins = ["-i", video, "-i", sfx] + (["-i", nar] if os.path.exists(nar) else [])
         filt = "[1:a]volume=0.8[s];" + ("[2:a]adelay=400|400,volume=1.6[n];[s][n]amix=inputs=2:duration=first:normalize=0[a]"
                                         if os.path.exists(nar) else "[s]anull[a]")
         sh(["ffmpeg", "-y", "-loglevel", "error", *ins, "-filter_complex", filt, "-map", "0:v", "-map", "[a]",
             "-c:v", "libx264", "-crf", "18", "-pix_fmt", "yuv420p", "-c:a", "aac", "-b:a", "192k", "-shortest", final])
         open(spec_path, "w").write(spec + post)
-    # Cut together (a clip without sound gets silence), then lay the music bed under everything.
+    # Cut together (every shot has its own soundtrack), then lay the music bed under everything.
     norm, used = [], []
     for (p, done), s in zip(parts, shots):
         if not done():
             continue
         used.append(s)
         q = p.replace("final.mp4", "norm.mp4")
-        has_a = "audio" in sh(["ffprobe", "-v", "error", "-show_entries", "stream=codec_type", "-of", "csv=p=0", p])
-        args = ["ffmpeg", "-y", "-loglevel", "error", "-i", p] + ([] if has_a else ["-f", "lavfi", "-i", "anullsrc=r=44100:cl=stereo"]) + \
-               ["-vf", f"scale={a.res[0]}:{a.res[1]},fps={a.fps}", "-c:v", "libx264", "-crf", "18", "-pix_fmt", "yuv420p",
-                "-c:a", "aac", "-ar", "44100", "-ac", "2"] + ([] if has_a else ["-shortest"]) + [q]
-        sh(args)
+        sh(["ffmpeg", "-y", "-loglevel", "error", "-i", p, "-vf", f"scale={a.res[0]}:{a.res[1]},fps={a.fps}", "-c:v", "libx264",
+            "-crf", "18", "-pix_fmt", "yuv420p", "-c:a", "aac", "-ar", "44100", "-ac", "2", q])
         norm.append(q)
     lst = os.path.join(ep, "list.txt")
     quote = lambda p: "'" + p.replace("'", "'\\''") + "'"              # ffmpeg concat quoting (an apostrophe in a path)

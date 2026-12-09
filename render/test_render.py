@@ -29,6 +29,26 @@ assert sorted(p["sound"] for p in got) == ["glass_break", "scream"], got
 scream = next(p for p in got if p["sound"] == "scream")
 assert (scream["x"], scream["lead"]) == (101, 4.0), scream                            # the loudest scream, 4 ticks * 2 s / 2x
 assert audio.pick(run, 1000, 9.0, 2.0, (100, 100), 1000) == [], "a map shot plays no sounds"
+# A camera following someone east (it reaches x = 140 six seconds in): the sounds by the start are out of frame
+# by the time they happen, and a scream where the camera now is comes in.
+sounds.append({"tick": 1006, "sound": "scream", "x": 141, "y": 100, "db": 96})
+with open(os.path.join(run, "sounds.jsonl"), "w") as f:                               # the sim logs in time order
+    f.writelines(json.dumps(e) + "\n" for e in sorted(sounds, key=lambda e: e["tick"]))
+audio._log.clear()
+moving = audio.pick(run, 1000, 9.0, 2.0, (100, 100), 24, cam_at=lambda lead: (100 + lead * 40 / 6, 100.0))
+assert [(p["sound"], p["x"]) for p in moving] == [("scream", 141)], moving
+
+# The action numbers the sim writes and the render reads: compose's tag words and render3's sleepers use copies
+# of engine.ACTIONS (importing it would change the run's code fingerprint), so they must stay equal.
+import ast  # noqa: E402
+here = os.path.dirname(os.path.abspath(__file__))
+def literal(path, name):
+    for node in ast.parse(open(path, encoding="utf-8").read()).body:
+        if isinstance(node, ast.Assign) and any(getattr(t, "id", None) == name for t in node.targets):
+            return ast.literal_eval(node.value)
+engine_actions = literal(os.path.join(here, "..", "sim", "engine.py"), "ACTIONS")
+assert literal(os.path.join(here, "compose.py"), "ACTIONS") == engine_actions, "compose.ACTIONS differs from engine.ACTIONS"
+assert literal(os.path.join(here, "render3.py"), "SLEEP") == engine_actions.index("sleep"), "render3.SLEEP is not sleep"
 
 # campath: the centre of the shot lands mid-frame; one metre along the camera's right edge moves 1/scale of the width.
 cam = (250.0, 120.0, 24.0)
@@ -41,4 +61,4 @@ assert abs(u2 - (0.5 + 1 / 24.0)) < 1e-9 and abs(v2 - 0.5) < 1e-9, (u2, v2)
 xy = np.tile(np.array([[[10.0, 20.0], [50.0, 60.0]]], np.float32), (40, 1, 1))
 path = campath.path((0.0, 0.0), 30.0, 0.88, 24, xy, 0.5, follow=1)
 assert path[0][:2] == (50.0, 60.0) and abs(path[-1][0] - 50.0) < 1e-6 and math.isclose(path[-1][2], 30.0 * 0.88), path[-1]
-print("render: pick keeps on-screen sounds, one of a kind; projection and camera path ok")
+print("render: pick keeps on-screen sounds, one of a kind, with a moving camera; projection, camera path, action lists ok")

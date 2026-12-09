@@ -96,7 +96,9 @@ ground = meta.get("ground")                                    # mapview: an aff
 if ground is None and a.center:
     cams = campath.path(a.center, a.size, a.push, len(frames), win["xy"], speed / fps / dt,
                         by_name.get(a.follow, (None,))[0])            # render3 follows by the shown name (fix_name), so do we
-sounds = audio.pick(a.run, t0, a.seconds or len(frames) / fps, speed, a.center, a.size, dt) if a.center else []   # what the mix plays
+cam_at = (lambda lead: cams[min(int(lead * fps), len(cams) - 1)][:2]) if ground is None and a.center else None
+sounds = audio.pick(a.run, t0, a.seconds or len(frames) / fps, speed, a.center, a.size, dt, cam_at=cam_at) if a.center else []
+json.dump(sounds, open(os.path.join(os.path.dirname(os.path.abspath(a.out)), "sounds.json"), "w"))   # the mix plays this list
 if a.pulse:
     sounds.append({"sound": "radio", "x": float(a.pulse[0]), "y": float(a.pulse[1]), "lead": 0.5, "label": a.pulse[2]})
 

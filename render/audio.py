@@ -108,22 +108,10 @@ def synth(kind):
         kick = sum(np.sin(2 * np.pi * 55 * (t - b)) * np.exp(-(t - b) / 0.08) * (t >= b) for b in np.arange(0, 4, 0.5))
         bass = np.sin(2 * np.pi * 82 * t) * 0.3
         return _lp(kick + bass, 20) * 0.6                     # muffled through walls
-    if kind == "running":
-        x = np.zeros(n(1.0))
-        for k in range(4):
-            s = int(k * 0.25 * SR)
-            st = _lp(_noise(0.06), 6) * _env(n(0.06), 0.001, 0.02)
-            x[s:s + len(st)] += st
-        return x
     if kind == "horn":
         t = np.arange(n(1.2)) / SR
         v = sum(np.sign(np.sin(2 * np.pi * f * t)) * 0.3 for f in (415, 523))       # two-tone car horn
         return _lp(v, 12) * np.minimum(1, t / 0.02) * np.minimum(1, (1.2 - t) / 0.05)
-    if kind == "engine":
-        t = np.arange(n(2.0)) / SR
-        f = 38 + 6 * np.sin(2 * np.pi * 0.7 * t)
-        v = np.sin(2 * np.pi * np.cumsum(f) / SR) + 0.5 * np.sign(np.sin(2 * np.pi * np.cumsum(f * 2) / SR))
-        return _lp(v + _noise(2.0) * 0.3, 30) * 0.5
     if kind == "crash":
         x = _lp(_noise(2.0), 6) * _env(n(2.0), 0.001, 0.12) * 4                  # impact
         x += np.pad(synth("glass_break"), (0, n(2.0) - n(1.2))) * 0.5
@@ -176,10 +164,12 @@ LEVEL = {"siren": 0.3, "car_alarm": 0.25, "fire_alarm": 0.25, "horn": 0.3, "gene
 ONCE_S = 2.6                                   # a long sound is a short cue: the picture shows the rest
 
 
-def pick(run, t0_tick, seconds, speed, center, size, dt=2.0, most=3):
+def pick(run, t0_tick, seconds, speed, center, size, dt=2.0, most=3, cam_at=None):
     """The sounds a shot uses: only ones made inside the frame (a scream from off screen is noise, not story), one of
-    each kind (its loudest), at most `most`. compose.py draws the same ones. Maps (size >= 500) use none.
-    -> [{sound, x, y, lead (video s into the shot), gain}]"""
+    each kind (its loudest), at most `most`. Maps (size >= 500) use none. cam_at(lead) -> (x, y): where the camera
+    looks at that moment (a followed character moves the frame); default: it stays on `center`.
+    compose.py picks with the real camera and saves the list; the mix plays exactly that list.
+    -> [{sound, x, y, lead (video s into the shot), gain, d}]"""
     if size >= 500:
         return []
     ticks, rows = sound_log(run)
@@ -192,9 +182,10 @@ def pick(run, t0_tick, seconds, speed, center, size, dt=2.0, most=3):
             continue                                                # over before the shot starts
         if e["tick"] < t0_tick and dur <= 10:
             continue                                                # a short bang that started earlier is over
-        d = max(5.0, math.hypot(e["x"] - center[0], e["y"] - center[1]))
-        gain = 10 ** ((e["db"] - 20 * math.log10(d) - 70) / 20)    # what the camera would hear
         lead = max(0.0, (e["tick"] - t0_tick) * dt / speed)
+        cx, cy = cam_at(lead) if cam_at else center
+        d = max(5.0, math.hypot(e["x"] - cx, e["y"] - cy))
+        gain = 10 ** ((e["db"] - 20 * math.log10(d) - 70) / 20)    # what the camera would hear
         if gain < 0.03 or lead > seconds - 1.0 or d > 0.45 * size:   # quiet, too late, or out of frame
             continue
         if gain > best.get(e["sound"], {}).get("gain", 0):
@@ -202,13 +193,14 @@ def pick(run, t0_tick, seconds, speed, center, size, dt=2.0, most=3):
     return sorted(best.values(), key=lambda s: -s["gain"])[:most]
 
 
-def mix_shot(run, t0_tick, seconds, speed, center, size, out_wav, dt=2.0):
-    """The shot's ambient bed plus each picked sound once, soft, placed by its distance from the camera centre."""
+def mix_shot(run, t0_tick, seconds, speed, center, size, out_wav, dt=2.0, picks=None):
+    """The shot's ambient bed plus each picked sound once, soft, placed by its distance from the camera.
+    picks: the list compose.py drew (sounds.json); without one, pick() decides from a still camera."""
     sfx = bank()
     n = int(seconds * SR)
     hour = (t0_tick * dt / 3600) % 24
     track = ambient(seconds, hour < 6 or hour >= 20)
-    for s in pick(run, t0_tick, seconds, speed, center, size, dt):
+    for s in pick(run, t0_tick, seconds, speed, center, size, dt) if picks is None else picks:
         clip = sfx.get(s["sound"])
         if clip is None:
             continue
