@@ -95,7 +95,7 @@ ground = meta.get("ground")                                    # mapview: an aff
 if ground is None and a.center:
     ids = {v["name"]: int(k) for k, v in people.items()}
     cams = campath.path(a.center, a.size, a.push, len(frames), win["xy"], speed / fps / dt, ids.get(a.follow))
-sounds = audio.pick(a.run, t0, len(frames) / fps, speed, a.center, dt) if a.center else []
+sounds = audio.pick(a.run, t0, len(frames) / fps, speed, a.center, a.size, dt) if a.center else []
 if a.pulse:
     sounds.append({"sound": "radio", "x": float(a.pulse[0]), "y": float(a.pulse[1]), "lead": 0.5, "label": a.pulse[2]})
 
@@ -118,22 +118,22 @@ def draw_sounds(d, k, W, H, s, M):
         if kind == "siren":
             col = (229, 72, 77) if int(t * 4) % 2 == 0 else (70, 130, 255)        # red and blue, like the lights
         px, py = to_screen(snd["x"], snd["y"], k, W, H)
-        on = 0.03 * W < px < 0.97 * W and 0.06 * H < py < 0.94 * H
-        if on:                                                  # rings on the ground, out from the source
-            ex, ey = to_screen(snd["x"] + 1, snd["y"], k, W, H)
-            fx, fy = to_screen(snd["x"], snd["y"] + 1, k, W, H)
-            R = min(140.0, max(5.0, a.size * 0.45))
-            for j in range(3):
-                tj = t - j * 0.35
-                if not 0 <= tj < 1.6:
-                    continue
-                r = R * (tj / 1.6) ** 0.7
-                th = np.linspace(0, 2 * np.pi, 48)
-                pts = [(px + r * (math.cos(q) * (ex - px) + math.sin(q) * (fx - px)),
-                        py + r * (math.cos(q) * (ey - py) + math.sin(q) * (fy - py))) for q in th]
-                fade = 1 - tj / 1.6
-                d.line(pts, fill=(0, 0, 0, int(120 * fade)), width=max(3, int(10 * s)))     # a dark edge: rings read on any floor
-                d.line(pts, fill=col + (int(240 * fade),), width=max(2, int(5 * s)))
+        if not (0.03 * W < px < 0.97 * W and 0.06 * H < py < 0.94 * H):
+            continue                                            # only what the viewer can see making it
+        ex, ey = to_screen(snd["x"] + 1, snd["y"], k, W, H)      # rings on the ground, out from the source
+        fx, fy = to_screen(snd["x"], snd["y"] + 1, k, W, H)
+        R = min(140.0, max(5.0, a.size * 0.45))
+        for j in range(3):
+            tj = t - j * 0.35
+            if not 0 <= tj < 1.6:
+                continue
+            r = R * (tj / 1.6) ** 0.7
+            th = np.linspace(0, 2 * np.pi, 48)
+            pts = [(px + r * (math.cos(q) * (ex - px) + math.sin(q) * (fx - px)),
+                    py + r * (math.cos(q) * (ey - py) + math.sin(q) * (fy - py))) for q in th]
+            fade = 1 - tj / 1.6
+            d.line(pts, fill=(0, 0, 0, int(120 * fade)), width=max(3, int(10 * s)))     # a dark edge: rings read on any floor
+            d.line(pts, fill=col + (int(240 * fade),), width=max(2, int(5 * s)))
         al = int(255 * min(1.0, t / 0.25, (LIFE - t) / 0.5))
         txt = snd.get("label") or SOUND_LABEL.get(kind, kind.replace("_", " ").upper())
         f_ = font(BOLD, 24 * s)
@@ -153,13 +153,6 @@ def draw_sounds(d, k, W, H, s, M):
             d.arc([ix + 4 * s - rr * s, iy - rr * s, ix + 4 * s + rr * s, iy + rr * s], -45, 45, fill=col + (al,),
                   width=max(1, int(2 * s)))
         d.text((bx + 50 * s, iy), txt, font=f_, fill=INK + (al,), anchor="lm")
-        if not on:                                              # off screen: an arrow on the pill toward the source
-            ang = math.atan2(py - (by + h_ / 2), px - (bx + w_ / 2))
-            cxa, cya = bx + w_ / 2 + math.cos(ang) * (w_ / 2 + 14 * s), by + h_ / 2 + math.sin(ang) * (h_ / 2 + 14 * s)
-            tip = [(cxa + math.cos(ang) * 12 * s, cya + math.sin(ang) * 12 * s),
-                   (cxa + math.cos(ang + 2.4) * 10 * s, cya + math.sin(ang + 2.4) * 10 * s),
-                   (cxa + math.cos(ang - 2.4) * 10 * s, cya + math.sin(ang - 2.4) * 10 * s)]
-            d.polygon(tip, fill=col + (al,))
 
 out_dir = os.path.join(a.frames, "hud")
 os.makedirs(out_dir, exist_ok=True)

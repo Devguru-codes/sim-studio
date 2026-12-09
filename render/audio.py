@@ -176,9 +176,12 @@ LEVEL = {"siren": 0.3, "car_alarm": 0.25, "fire_alarm": 0.25, "horn": 0.3, "gene
 ONCE_S = 2.6                                   # a long sound is a short cue: the picture shows the rest
 
 
-def pick(run, t0_tick, seconds, speed, center, dt=2.0, most=3):
-    """The sounds a shot uses: one of each kind (its loudest), at most `most` kinds, so a shot never turns into noise.
-    compose.py draws the same ones on screen. -> [{sound, x, y, lead (video s into the shot), gain}]"""
+def pick(run, t0_tick, seconds, speed, center, size, dt=2.0, most=3):
+    """The sounds a shot uses: only ones made inside the frame (a scream from off screen is noise, not story), one of
+    each kind (its loudest), at most `most`. compose.py draws the same ones. Maps (size >= 500) use none.
+    -> [{sound, x, y, lead (video s into the shot), gain}]"""
+    if size >= 500:
+        return []
     ticks, rows = sound_log(run)
     t1 = t0_tick + seconds * speed / dt
     best = {}
@@ -192,20 +195,20 @@ def pick(run, t0_tick, seconds, speed, center, dt=2.0, most=3):
         d = max(5.0, math.hypot(e["x"] - center[0], e["y"] - center[1]))
         gain = 10 ** ((e["db"] - 20 * math.log10(d) - 70) / 20)    # what the camera would hear
         lead = max(0.0, (e["tick"] - t0_tick) * dt / speed)
-        if gain < 0.03 or lead > seconds - 1.0:
+        if gain < 0.03 or lead > seconds - 1.0 or d > 0.45 * size:   # quiet, too late, or out of frame
             continue
         if gain > best.get(e["sound"], {}).get("gain", 0):
             best[e["sound"]] = {"sound": e["sound"], "x": e["x"], "y": e["y"], "lead": lead, "gain": gain, "d": d}
     return sorted(best.values(), key=lambda s: -s["gain"])[:most]
 
 
-def mix_shot(run, t0_tick, seconds, speed, center, out_wav, dt=2.0):
+def mix_shot(run, t0_tick, seconds, speed, center, size, out_wav, dt=2.0):
     """The shot's ambient bed plus each picked sound once, soft, placed by its distance from the camera centre."""
     sfx = bank()
     n = int(seconds * SR)
     hour = (t0_tick * dt / 3600) % 24
     track = ambient(seconds, hour < 6 or hour >= 20)
-    for s in pick(run, t0_tick, seconds, speed, center, dt):
+    for s in pick(run, t0_tick, seconds, speed, center, size, dt):
         clip = sfx.get(s["sound"])
         if clip is None:
             continue

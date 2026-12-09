@@ -58,7 +58,7 @@ python make_episode.py --run runs/ep1                           # -> runs/ep1/ep
 #   by render/mapview.py (Pillow, seconds); every other shot is a Blender render (~15 min each).
 #   --only counts from 0. After changing the HUD (compose.py) or the sound mix (audio.py), bump POST in
 #   make_episode.py: every shot is recomposed and remixed from the frames it already has (minutes, not hours).
-#   Sounds: each shot plays one of each kind it hears, softly, and draws it where it happened (rings and a label).
+#   Sounds: only ones made inside the frame, one of each kind, softly, drawn where they happened (rings and a label).
 ```
 
 The first run of a new town computes navigation caches (`sim/navcache_*.npy`, `sim/roadcache_*.npy`) and takes longer. A 100-day run can take hours.

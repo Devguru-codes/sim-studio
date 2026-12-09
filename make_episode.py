@@ -40,7 +40,7 @@ def card(title, sub, seconds, res, out_mp4):
         "-vf", "fade=in:0:12,fade=out:st=%.2f:d=0.5" % max(0, seconds - 0.5), "-pix_fmt", "yuv420p", out_mp4])
 
 
-POST = " post3"           # HUD/sound version: bump it and every shot is recomposed and remixed; its frames are kept
+POST = " post4"           # HUD/sound version: bump it and every shot is recomposed and remixed; its frames are kept
 
 
 def music_bed(seconds, out_wav, marks=()):
@@ -172,7 +172,7 @@ def main():
             "--push", "0.88" if s["type"] != "map" else "1.0"] + (["--title-hold"] if s.get("title_hold") else [])
            + (["--pulse", *map(str, s["pulse"])] if s.get("pulse") else []))
         sfx = os.path.join(d, "sfx.wav")
-        audio.mix_shot(run, tick, secs, speed, s["center"], sfx)
+        audio.mix_shot(run, tick, secs, speed, s["center"], s["size"], sfx)
         ins = ["-i", video, "-i", sfx] + (["-i", nar] if os.path.exists(nar) else [])
         filt = "[1:a]volume=0.8[s];" + ("[2:a]adelay=400|400,volume=1.6[n];[s][n]amix=inputs=2:duration=first:normalize=0[a]"
                                         if os.path.exists(nar) else "[s]anull[a]")
