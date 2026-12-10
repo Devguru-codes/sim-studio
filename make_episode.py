@@ -28,6 +28,9 @@ FRAME_KEYS = ("type", "tick", "speed", "center", "size", "cut", "follow", "night
               "res", "fps", "samples", "code")
 
 
+LOUD = "loudnorm=I=-14:TP=-1.5:LRA=11,aresample=48000"                      # YouTube plays at -14 LUFS and never turns quiet videos up
+
+
 def music_bed(seconds, out_wav, marks=()):
     """A slow, low drone pad -- tension without a melody (synthesized, no licensing). marks: (start, end, level 0-1,
     hit) per shot: the pad swells with the story, a heartbeat comes in when it is tense, and a low hit lands on
@@ -202,37 +205,78 @@ def main():
     music_bed(dur, bed, marks)
     out = os.path.join(ep, "episode.mp4")
     sh(["ffmpeg", "-y", "-loglevel", "error", "-i", cut, "-i", bed, "-filter_complex",
-        "[1:a]volume=0.35[m];[0:a][m]amix=inputs=2:duration=first:normalize=0[a]", "-map", "0:v", "-map", "[a]",
+        "[1:a]volume=0.35[m];[0:a][m]amix=inputs=2:duration=first:normalize=0," + LOUD + "[a]", "-map", "0:v", "-map", "[a]",
         "-c:v", "copy", "-c:a", "aac", "-b:a", "192k", out])
     print("wrote", out, f"({dur:.0f} s)")
     youtube_kit(run, ep, norm, used, a.res, json.load(open(os.path.join(ep, "shots.json"))).get("meta", {}))
     if a.shorts:
-        shorts(ep, [(p, s) for (p, done), s in zip(parts, shots) if done() and s["type"] == "beat" and not s.get("cold_open")], a.shorts)
+        shorts(ep, [(p, s) for (p, done), s in zip(parts, shots) if done() and s["type"] == "beat" and not s.get("cold_open")], a.shorts,
+               json.load(open(os.path.join(run, "people.json"))))
 
 
-def shorts(ep, beats, n):
-    """The strongest beats as vertical 9:16 Shorts: the shot centred on a blurred copy of itself, the caption on top."""
+def storylines(beats, cast, n, length, most=58.0):
+    """Up to n characters' stories: the beats whose narration names them (or that follow them), in order, at most
+    `most` seconds each (dropping their weakest middle beats). Strongest story first; one already inside another is skipped."""
+    stories = []
+    for c in cast.values():
+        first = c["name"].split()[0]
+        mine = [b for b in beats if not b[1].get("panel_head") and (b[1].get("focus") == c["name"]
+                or first in b[1].get("narration", "").replace(",", " ").replace(".", " ").replace("'s", " ").split())]
+        if len(mine) < 2:
+            continue
+        while sum(length(b[0]) for b in mine) > most and len(mine) > 2:
+            mine.remove(min(mine[1:-1], key=lambda b: b[1].get("base", 0)))
+        stories.append((sum(b[1].get("base", 0) for b in mine), c, mine))
+    picked = []
+    for score, c, mine in sorted(stories, key=lambda t: -t[0]):
+        if all(not {b[0] for b in mine} <= {b[0] for b in m} for _, m in picked):
+            picked.append((c, mine))
+    return picked[:n]
+
+
+def shorts(ep, beats, n, cast):
+    """Vertical 9:16 Shorts, one per character: their beats cut together under a band with their name, role and the
+    day. The shot is cropped to the column between the HUD's corner panels, so no counter is cut in half."""
     from PIL import Image, ImageDraw, ImageFont
     out = os.path.join(ep, "shorts")
     os.makedirs(out, exist_ok=True)
-    try:
-        f = ImageFont.truetype("C:/Windows/Fonts/bahnschrift.ttf", 92)
-    except OSError:
-        f = ImageFont.load_default(92)
+    for old in glob.glob(os.path.join(out, "short_*")):
+        os.remove(old)
+    def font(size):
+        try:
+            return ImageFont.truetype("C:/Windows/Fonts/bahnschrift.ttf", size)
+        except OSError:
+            return ImageFont.load_default(size)
+    length = lambda p: float(sh(["ffprobe", "-v", "error", "-show_entries", "format=duration", "-of", "csv=p=0", p]).strip())
     lines = []
-    for k, (p, s) in enumerate(sorted(beats, key=lambda b: (-b[1].get("base", b[1].get("pri", 0)), -b[1].get("pri", 0)))[:n], 1):
-        top = Image.new("RGBA", (1080, 1920), (0, 0, 0, 0))
-        d = ImageDraw.Draw(top)
-        d.rectangle([0, 30, 1080, 230], fill=(8, 10, 14, 210))                    # above the video, clear of its HUD
-        d.text((540, 130), s.get("caption", "").upper(), font=f, fill=(255, 196, 0), anchor="mm", stroke_width=6, stroke_fill=(0, 0, 0))
-        png = os.path.join(out, f"short_{k:02d}.png")
-        top.save(png)
+    for k, (c, mine) in enumerate(storylines(beats, cast, n, length), 1):
+        clips = []
+        for m, (p, s) in enumerate(mine):
+            top = Image.new("RGBA", (1080, 1920), (0, 0, 0, 0))
+            d = ImageDraw.Draw(top)
+            d.rectangle([0, 0, 1080, 330], fill=(8, 10, 14, 255))
+            d.text((540, 110), c["name"].upper(), font=font(96), fill=(255, 255, 255), anchor="mm")
+            d.text((540, 190), c.get("role", "").upper(), font=font(44), fill=(170, 176, 186), anchor="mm")
+            d.text((540, 270), f"DAY {s.get('day', '')}  \u00b7  {s.get('time', '')}", font=font(60), fill=(255, 196, 0), anchor="mm")
+            png = os.path.join(out, f"band_{k:02d}_{m:02d}.png")
+            top.save(png)
+            clip = os.path.join(out, f"clip_{k:02d}_{m:02d}.mp4")
+            # shortcut: at 1280x720 compose.py's panels end at x=333 (left) and start at x=837 (right); revisit if they move
+            sh(["ffmpeg", "-y", "-loglevel", "error", "-i", p, "-i", png, "-filter_complex",
+                "[0:v]scale=1280:720,split[a][b];[a]scale=1080:1920:force_original_aspect_ratio=increase,crop=1080:1920,boxblur=24:2[bg];"
+                "[b]crop=486:640:342:40,scale=1080:1422[fg];[bg][fg]overlay=0:330[v];[v][1:v]overlay=0:0[o]",
+                "-map", "[o]", "-map", "0:a", "-c:v", "libx264", "-crf", "19", "-pix_fmt", "yuv420p", "-r", "24",
+                "-c:a", "aac", "-ar", "48000", "-ac", "2", "-b:a", "160k", clip])
+            clips.append(clip)
+        lst = os.path.join(out, f"list_{k:02d}.txt")
+        open(lst, "w").write("".join(f"file '{os.path.basename(q)}'\n" for q in clips))
         dst = os.path.join(out, f"short_{k:02d}.mp4")
-        sh(["ffmpeg", "-y", "-loglevel", "error", "-i", p, "-i", png, "-filter_complex",
-            "[0:v]split[a][b];[a]scale=1080:1920:force_original_aspect_ratio=increase,crop=1080:1920,boxblur=24:2[bg];"
-            "[b]crop=ih*0.75:ih,scale=1080:-2[fg];[bg][fg]overlay=(W-w)/2:(H-h)/2[v];[v][1:v]overlay=0:0[o]",
-            "-map", "[o]", "-map", "0:a?", "-c:v", "libx264", "-crf", "19", "-pix_fmt", "yuv420p", "-c:a", "aac", "-b:a", "160k", dst])
-        lines.append(f"{os.path.basename(dst)}: {s.get('caption', '')} - Day {s.get('day', '')}, {s.get('time', '')} #shorts")
+        sh(["ffmpeg", "-y", "-loglevel", "error", "-f", "concat", "-safe", "0", "-i", lst, "-c:v", "copy", "-af", LOUD,
+            "-c:a", "aac", "-b:a", "160k", dst])
+        for q in clips + [lst] + glob.glob(os.path.join(out, f"band_{k:02d}_*.png")):
+            os.remove(q)
+        days = sorted({s.get("day") for _, s in mine})
+        lines.append(f"{os.path.basename(dst)}: {c['name']}, {c.get('role', '')} - Day {days[0]}" + (f" to Day {days[-1]}" if days[-1] != days[0] else "") + " #shorts")
     open(os.path.join(out, "shorts.txt"), "w", encoding="utf-8").write("\n".join(lines) + "\n")
     print("wrote", len(lines), "shorts to", out)
 

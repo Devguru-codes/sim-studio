@@ -52,7 +52,7 @@ python sim/director.py --run runs/ep1                           # -> runs/ep1/ep
 
 # 4. Render, voice, mix and cut (resumable: finished shots are skipped)
 python make_episode.py --run runs/ep1                           # -> runs/ep1/episode/episode.mp4, youtube.txt,
-#   thumbnail.jpg, shorts/ (vertical cuts of the strongest beats)
+#   thumbnail.jpg, shorts/ (vertical, one per character: their beats cut together, up to 58 s)
 #   [--name pilot] [--shorts 3] [--res 1280 720] [--fps 24] [--samples 16] [--only 0 3] [--blender PATH]
 #   Resumable: finished shots are skipped and an interrupted shot continues from its last frame. Day maps are drawn
 #   by render/mapview.py (Pillow, seconds); every other shot is a Blender render (~15 min each).

@@ -61,4 +61,14 @@ assert abs(u2 - (0.5 + 1 / 24.0)) < 1e-9 and abs(v2 - 0.5) < 1e-9, (u2, v2)
 xy = np.tile(np.array([[[10.0, 20.0], [50.0, 60.0]]], np.float32), (40, 1, 1))
 path = campath.path((0.0, 0.0), 30.0, 0.88, 24, xy, 0.5, follow=1)
 assert path[0][:2] == (50.0, 60.0) and abs(path[-1][0] - 50.0) < 1e-6 and math.isclose(path[-1][2], 30.0 * 0.88), path[-1]
-print("render: pick keeps on-screen sounds, one of a kind, with a moving camera; projection, camera path, action lists ok")
+# Shorts: one story per character, named in the narration or followed; trimmed to the limit keeping first and last;
+# a story inside a bigger one (Nadia only appears where Carol does) is skipped.
+sys.path.insert(0, os.path.dirname(here))
+import make_episode  # noqa: E402
+beats = [(f"p{i}", {"narration": t, "base": b, "focus": f}) for i, (t, b, f) in enumerate([
+    ("Carol hides a bite from Nadia.", 9, ""), ("Vince locks up.", 5, ""), ("Carol and Nadia argue.", 7, ""),
+    ("He waits.", 3, "Vince Madsen"), ("Vince's shop burns.", 8, ""), ("Vince runs east.", 6, "")])]
+cast = {"1": {"name": "Carol Whitaker"}, "2": {"name": "Vince Madsen"}, "3": {"name": "Nadia Whitaker"}, "4": {"name": "Eli Park"}}
+got = make_episode.storylines(beats, cast, 3, lambda p: 10.0, most=30.0)
+assert [(c["name"], [p for p, _ in m]) for c, m in got] == [("Vince Madsen", ["p1", "p4", "p5"]), ("Carol Whitaker", ["p0", "p2"])], got
+print("render: pick keeps on-screen sounds, one of a kind, with a moving camera; projection, camera path, action lists, Shorts stories ok")
