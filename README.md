@@ -1,10 +1,72 @@
-# sim-studio
+<h1 align="center">sim-studio</h1>
 
-Makes "I Simulated 100 Days of a Zombie Outbreak" style videos, start to finish, with free and open-source tools only.
+<p align="center">
+  <b>Simulate a zombie outbreak in a town of 5,093 people, person by person, and turn it into a narrated YouTube episode.</b><br>
+  Agent simulation, Blender renders, HUD, voice, sound, music, thumbnail and Shorts. Free and open-source tools only.
+</p>
+
+<p align="center">
+  <img src="docs/media/demo.gif" alt="Demo: the helicopter, patient zero, a broadcast, a crash, the radio map, the gun shop" width="720"><br>
+  <sub>Shots from a 10-day episode. <a href="docs/media/demo_opening.mp4">Watch the first 40 seconds with sound</a>.</sub>
+</p>
+
+<p align="center">
+  <a href="https://github.com/Devguru-codes/sim-studio/actions/workflows/tests.yml"><img src="https://github.com/Devguru-codes/sim-studio/actions/workflows/tests.yml/badge.svg" alt="tests"></a>
+  <img src="https://img.shields.io/badge/python-3.11-blue" alt="Python 3.11">
+  <img src="https://img.shields.io/badge/blender-5.3-orange" alt="Blender 5.3">
+</p>
+
+> **Status:** finished and no longer maintained (December 2026). Everything below still works: a fresh clone sets
+> up and passes its tests, and [HANDOVER.md](HANDOVER.md) walks a new person through it.
+
+## What it makes
+
+| | |
+|---|---|
+| ![Greywater at midnight](docs/media/town_night.jpg) | ![Patient zero in the hospital](docs/media/patient_zero.jpg) |
+| **Day 1, midnight.** The whole town is built procedurally in Blender from the simulation's own map. | **Patient zero.** Every person has a name, a job, a family and a nerve score. The HUD tracks the outbreak live. |
+| ![A broadcast reaches a crowded block of flats](docs/media/broadcast.jpg) | ![A crash draws the dead](docs/media/crash.jpg) |
+| **The broadcast.** Radio messages change what people do. | **Sound matters.** The dead follow noise; only sounds inside the frame are played and drawn. |
+| ![The county map with a radio pulse](docs/media/map_broadcast.jpg) | ![The power goes out](docs/media/blackout.jpg) |
+| **Day maps** show where everyone is, the named characters and the broadcasts. | **Day 5, 22:00.** The power fails across town; only generators stay lit. |
+| ![Vince in his gun shop](docs/media/shop_aisles.jpg) | ![The airlift helicopter](docs/media/helicopter.jpg) |
+| **Characters you follow,** with a card for their nerve, fitness and skill. | **Day 7.** One helicopter, twelve seats. |
+
+It also writes the YouTube title, description and chapters, a thumbnail, and vertical Shorts that follow one
+character each:
+
+<p align="center">
+  <img src="docs/media/thumbnail.jpg" alt="Thumbnail: TOLD NO ONE" width="420">
+  <img src="docs/media/shorts_vince.jpg" alt="A Short following Vince from day 1 to day 9" width="420">
+</p>
+
+## How it works
+
+```mermaid
+flowchart LR
+  A[sim/engine.py<br>5,093 agents + 40,000-person county] -->|events, hourly checkpoints| B[sim/director.py<br>best moments + narration]
+  B -->|shots.json| C[sim/replay.py<br>exact 2-second positions]
+  C --> D[render/render3.py<br>Blender scene + camera]
+  D --> E[render/compose.py<br>HUD, labels, sound rings]
+  E --> F[make_episode.py<br>voice, sound, music, cut]
+  F --> G[episode.mp4, thumbnail,<br>Shorts, youtube.txt]
+```
 
 - **Simulation** (`sim/`): an agent simulation of the town of Greywater. About 5,100 people, each with a personality, a job, a family, a car and pets, plus a cheaper 40,000-person county model around the town. Uses numpy and scipy. A given seed always gives the same run. It saves an hourly checkpoint, so any minute of the run can be replayed exactly.
 - **Director** (`sim/director.py`): reads the run's event log and writes a shot list, with a caption and a narration line for each beat.
 - **Renderer** (`render/`): Blender 5.x (Eevee) builds the town procedurally and animates the replayed window. Pillow draws the HUD, Kokoro TTS reads the narration, sound effects are synthesized, and ffmpeg cuts the episode together.
+
+## Quick start
+
+```
+python setup_env.py                         # venv, packages, voice models (checksummed)
+venv\Scripts\activate                       # macOS/Linux: source venv/bin/activate
+python -I tools/check.py --replay           # "all passed"
+python -I tools/smoke.py                    # a tiny episode end to end: "smoke ok"
+```
+
+New to the project? Read [HANDOVER.md](HANDOVER.md) first. AI coding agents read [AGENTS.md](AGENTS.md); Claude Code
+also gets two project skills, `sim-episode` and `sim-concept`.
 
 ## Requirements
 
