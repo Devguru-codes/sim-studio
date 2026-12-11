@@ -4,7 +4,7 @@ cast's decisions), each with a caption and a narration line written from the log
 
 python director.py --run ../runs/v8 [--minutes 6]  ->  <run>/episode/shots.json
 """
-import argparse, collections, json, math, os
+import argparse, collections, json, math, os, re
 
 TPM, TPD = 30, 30 * 60 * 24          # ticks per minute / day (DT = 2 s)
 
@@ -29,7 +29,7 @@ BEATS = {
     "retaken": (8, True, "Taken back", "{building}: the dead are out, the door is boarded again. Someone lives here now."),
     # Named characters' choices (the engine logs why): the moments that make a viewer pick someone to root for.
     "decision_flee": (7, False, "Run", "{who} runs. There are more of them than {pron_low} thought."),
-    "decision_fight": (8, False, "Stand", "{who} stops running, turns, and faces it."),
+    "decision_fight": (8, False, "Stand", "One of them is {near} away. {who} turns and faces it."),
     "decision_help": (8, True, "Help", "{who} kneels by a man who looks sick and bleeding. Nobody has told {pron_obj} what this is yet."),
     "decision_barricade": (6, True, "The door", "{who} drags a cabinet against the door. It won't hold forever."),
     "decision_gather": (7, False, "Family", "{who_s} family is somewhere out there. {pron} goes to find them."),
@@ -88,6 +88,12 @@ ROADS = {"west_hwy": "the westbound highway", "east_hwy": "the eastbound highway
 SWAP = {0: {"Cole": "Nicole", "Owen": "Olivia", "Marcus": "Marsha", "Eli": "Ella", "Vince": "Vivian", "Hank": "Hannah",
             "Dale": "Dahlia", "Luke": "Lucy", "Carl": "Carol"},
         1: {"Dana": "Dan", "Ruth": "Rufus", "Tessa": "Tom", "Maya": "Mason", "Carol": "Carl", "Nadia": "Nathan", "Nicole": "Cole"}}
+
+
+def first_name(name):
+    """What the narrator calls someone: "Sgt. Maya Ortiz" -> "Maya", not "Sgt."."""
+    parts = name.split()
+    return parts[1] if len(parts) > 1 and parts[0].endswith(".") else (parts[0] if parts else name)
 
 
 def fix_name(name, sex):
@@ -185,13 +191,14 @@ def main():
     def fmt(e, tpl):
         i = e.get("id")
         name = named.get(i) or ("A woman" if i is not None and sex[i] == 0 else "A man" if i is not None else "Someone")
-        first = name.split()[0] if i in named else name
+        first = first_name(name) if i in named else name
         b = place_of(plan, e["x"], e["y"])
         place = (b.get("name") or b["kind"]) if b else "the street"
         hours = e.get("turns_in_h")
         return tpl.format(who=first, who_s=first + "'s", name=name, pron="She" if i is not None and sex[i] == 0 else "He",
                           pron_obj="her" if i is not None and sex[i] == 0 else "him", heard=(f"{e['heard']:,}" if isinstance(e.get("heard"), int) else e.get("heard", "Thousands of")),
                           pron_low="she" if i is not None and sex[i] == 0 else "he", dist=round(e.get("distance_m", 30)),
+                          near=(lambda m: f"{m[1]} metres" if m else "a few metres")(re.search(r"nearest (\d+) m", e.get("why", ""))),
                           decision_s=(e.get("decision", "").split(";")[0].strip().capitalize() + ".") if e.get("decision") else "",
                           people=e.get("people", "a few"), left_behind=e.get("left_behind", "The rest of the"),
                           place=place, time=clock(e["tick"]), day=e["day"], n=e.get("witnesses", e.get("people_with_them", "Several")),
@@ -202,7 +209,8 @@ def main():
                           ammo=f"{e['ammo_left']} rounds left." if "ammo_left" in e else "No gun. Just whatever was in reach.")
 
     # Keep the best beats that fit the target length, in story order. No two beats tell the same moment
-    # (within a minute and 40 m), and each narration template is heard once (the protagonist's own moments excepted).
+    # (within a minute and 40 m), nobody has the same kind of moment twice, and each narration template is heard once
+    # (the protagonist's own moments excepted).
     # The story in acts (disbelief, collapse, holding out, the long quiet): each act gets its share of the
     # running time, so a 100-day episode doesn't spend nine minutes on day 1. Unused time rolls to the next act.
     budget_all, chosen, used, tpl_uses = a.minutes * 60 - 8 - SETUP_S - OUTRO_S - MAP_S * min(days, 12), [], set(), collections.Counter()
@@ -219,7 +227,8 @@ def main():
             small = BEATS[e["kind"]][0] < 7 and e.get("id") is not None
             if small and sum(1 for _, c in chosen if c.get("id") == e.get("id") and BEATS[c["kind"]][0] < 7) >= 2:
                 continue                                                   # two small moments per person is plenty
-            if line in used or near_twin or (tpl_uses[tpl] >= (2 if twice else 1) and e.get("id") != hero) or any(abs(e["tick"] - c["tick"]) < TPM and math.hypot(e["x"] - c["x"], e["y"] - c["y"]) < 40 for _, c in chosen):
+            again = e.get("id") is not None and any(c.get("id") == e.get("id") and c["kind"] == e["kind"] for _, c in chosen)
+            if line in used or again or near_twin or (tpl_uses[tpl] >= (2 if twice else 1) and e.get("id") != hero) or any(abs(e["tick"] - c["tick"]) < TPM and math.hypot(e["x"] - c["x"], e["y"] - c["y"]) < 40 for _, c in chosen):
                 continue
             cost = shot_seconds(pri, fmt(e, BEATS[e["kind"]][3])) + (1.5 if all(c["day"] != e["day"] for _, c in chosen) else 0)
             if budget - cost < 0:
@@ -310,7 +319,7 @@ def main():
 
         fate = ""
         if hero is not None:
-            hname = named[hero].split()[0]
+            hname = first_name(named[hero])
             out_p = os.path.join(a.run, "outcomes.json")
             st_h = json.load(open(out_p))["state"][hero] if os.path.exists(out_p) else None
             turned_h = next((e for e in reversed(events) if e["kind"] == "turned" and e.get("id") == hero), None)

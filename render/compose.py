@@ -33,7 +33,7 @@ ap.add_argument("--push", type=float, default=1.0, help="render3's --push")
 ap.add_argument("--pulse", nargs=3, default=None, metavar=("X", "Y", "LABEL"), help="a radio broadcast from X, Y (m)")
 a = ap.parse_args()
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "sim"))
-from director import outbreak_stage, fix_name  # noqa: E402
+from director import outbreak_stage, fix_name, first_name  # noqa: E402
 
 ACTIONS = ["routine", "flee", "shelter", "barricade", "fight", "gather", "scavenge", "evacuate", "hide", "help", "frozen",
            "block_bridge", "sleep", "fetch_water", "stock_up"]
@@ -214,7 +214,7 @@ for k, fp in enumerate(frames):
         px, py = u * W, v * H
         lab, colr = STATE[st]
         verb = VERB.get(ACTIONS[act], "") if st < 2 else ""
-        line1 = name.split()[0].upper()
+        line1 = first_name(name).upper()
         f1, f2 = font(BOLD, 28 * s), font(BOLD, 19 * s)
         tw = max(d.textlength(line1, font=f1), d.textlength(verb, font=f2) if verb else 0)
         bh = (64 if verb else 40) * s

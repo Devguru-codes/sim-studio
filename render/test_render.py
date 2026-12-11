@@ -61,6 +61,12 @@ assert abs(u2 - (0.5 + 1 / 24.0)) < 1e-9 and abs(v2 - 0.5) < 1e-9, (u2, v2)
 xy = np.tile(np.array([[[10.0, 20.0], [50.0, 60.0]]], np.float32), (40, 1, 1))
 path = campath.path((0.0, 0.0), 30.0, 0.88, 24, xy, 0.5, follow=1)
 assert path[0][:2] == (50.0, 60.0) and abs(path[-1][0] - 50.0) < 1e-6 and math.isclose(path[-1][2], 30.0 * 0.88), path[-1]
+# Walked cells: a person crossing a shelf between two ticks marks the cells in between; a sleeper and a far walker don't.
+xy = np.array([[[0.0, 0.0], [1.0, 1.0], [500.0, 500.0]], [[4.0, 0.0], [1.0, 1.0], [504.0, 500.0]]], np.float32)
+keep = np.array([[True, False, True], [True, False, True]])
+cells = campath.walked(xy, keep, (0.0, 0.0), 50.0)
+assert campath.blocked(cells, 2.0, 0.0, 0.4, 0.7) and not campath.blocked(cells, 1.0, 1.0, 0.3, 0.3), "shelf on the path / bed"
+assert not campath.blocked(cells, 2.0, 2.0, 0.4, 0.7) and not any(i > 100 for i, _ in cells), "off the path / far away"
 # Shorts: one story per character, named in the narration or followed; trimmed to the limit keeping first and last;
 # a story inside a bigger one (Nadia only appears where Carol does) is skipped.
 sys.path.insert(0, os.path.dirname(here))
@@ -71,4 +77,4 @@ beats = [(f"p{i}", {"narration": t, "base": b, "focus": f}) for i, (t, b, f) in 
 cast = {"1": {"name": "Carol Whitaker"}, "2": {"name": "Vince Madsen"}, "3": {"name": "Nadia Whitaker"}, "4": {"name": "Eli Park"}}
 got = make_episode.storylines(beats, cast, 3, lambda p: 10.0, most=30.0)
 assert [(c["name"], [p for p, _ in m]) for c, m in got] == [("Vince Madsen", ["p1", "p4", "p5"]), ("Carol Whitaker", ["p0", "p2"])], got
-print("render: pick keeps on-screen sounds, one of a kind, with a moving camera; projection, camera path, action lists, Shorts stories ok")
+print("render: pick keeps on-screen sounds, one of a kind, with a moving camera; projection, camera path, action lists, Shorts stories, walked cells ok")

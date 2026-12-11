@@ -12,6 +12,8 @@ ROOT = os.path.dirname(os.path.abspath(__file__))
 PY = sys.executable
 BLENDER = os.environ.get("BLENDER") or shutil.which("blender") or r"C:\Program Files\Blender Foundation\Blender 5.3\blender.exe"
 sys.path.insert(0, os.path.join(ROOT, "render"))
+sys.path.insert(0, os.path.join(ROOT, "sim"))
+from director import first_name  # noqa: E402
 
 
 def sh(cmd, **kw):
@@ -219,7 +221,7 @@ def storylines(beats, cast, n, length, most=58.0):
     `most` seconds each (dropping their weakest middle beats). Strongest story first; one already inside another is skipped."""
     stories = []
     for c in cast.values():
-        first = c["name"].split()[0]
+        first = first_name(c["name"])
         mine = [b for b in beats if not b[1].get("panel_head") and (b[1].get("focus") == c["name"]
                 or first in b[1].get("narration", "").replace(",", " ").replace(".", " ").replace("'s", " ").split())]
         if len(mine) < 2:

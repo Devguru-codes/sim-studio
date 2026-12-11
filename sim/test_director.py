@@ -37,7 +37,8 @@ assert sum("car" in l for l in lines) == 1 and sum("bangs on the steel door" in 
 assert "1 people" not in text, text
 assert "He has about 29 hours left." in text, text
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from director import outbreak_stage, singular  # noqa: E402
+from director import first_name, outbreak_stage, singular  # noqa: E402
+assert first_name("Sgt. Maya Ortiz") == "Maya" and first_name("Vince Madsen") == "Vince" and first_name("Cher") == "Cher"
 assert singular("The bite was found. When A man turns, 1 people watch. 1 person runs, 1 metres away.") == (
     "The bite was found. When a man turns, 1 person watches. One person runs, 1 metre away.")
 assert [outbreak_stage(*x, 1000) for x in [(900, 50, 10, 950), (400, 100, 500, 900), (50, 5, 900, 300), (50, 5, 900, 51),

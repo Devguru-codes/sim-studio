@@ -20,6 +20,8 @@ It was built and tested on Windows 11. The Python side is cross-platform. On mac
 
 ## Setup (once)
 
+New here? [HANDOVER.md](HANDOVER.md) takes you from a fresh machine to a working setup, step by step.
+
 ```
 python setup_env.py
 ```
@@ -40,7 +42,7 @@ python sim/engine.py --resume --days 100 --out runs/ep1         # continues from
 #    Watch it live: add --live to the run (or --resume --live), serve this folder, then open
 #    http://localhost:8765/live3d.html?run=runs/ep1 (3D, floor by floor), map.html (top-down) or dashboard.html (charts)
 python -m http.server 8765 --bind 127.0.0.1
-#    (Windows, optional) RAM/CPU/disk charts on the dashboard: powershell -ExecutionPolicy Bypass -File tools	rack_resources.ps1 -Run runs\ep1
+#    (Windows, optional) RAM/CPU/disk charts on the dashboard: powershell -ExecutionPolicy Bypass -File tools\track_resources.ps1 -Run runs\ep1
 
 # 2. (optional) Pick the 8 people with the best stories, then re-run the same seed so they get full decision logs
 python sim/cast.py --run runs/ep1                               # -> runs/ep1/cast.json   [--n 8]
@@ -79,7 +81,15 @@ python -I sim/test_replay.py runs/ep1      # busy hour from the middle of a fini
 python -I sim/test_replay.py --resume      # a killed and resumed run must match an unbroken one (~8 min)
 python -I sim/test_replay.py --supplies    # power cut, dry taps, spoiling and rationing happen on time (~6 min)
 python -I sim/test_director.py             # narration: no placeholder names, no "29.0 hours", no line twice (<1 s)
-python -I render/test_render.py            # sounds: only on-screen ones, one of a kind; the camera projection (<1 s)
+python -I render/test_render.py            # sounds, camera, furniture clearing, Shorts stories (seconds)
+python -I tools/check.py [--replay|--all]  # all of the above in one go; exit code 0 only if everything passed
+
+# A tiny episode end to end (3.6 sim-hours, 3 small shots): does this machine/change work? (15-25 min)
+python -I tools/smoke.py
+# Review a finished episode: contact sheets, loudness and length of the episode and each Short, stale shots
+python -I tools/review.py runs/ep1/episode
+# Start a long job so it survives the terminal or agent session closing
+python tools/detach.py runs/ep1/render.log venv/Scripts/python -I make_episode.py --run runs/ep1
 
 # Render a single shot by hand (see the docstring in render/render3.py for all flags)
 blender -b -P render/render3.py -- --run runs/ep1 --window runs/ep1/shots/test --out renders/test --center 300 120 --size 40

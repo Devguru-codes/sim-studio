@@ -9,6 +9,7 @@ Detail is spent near the shot: build_town(plan, focus=(x, y), radius=...) builds
 """
 import math, random
 import bpy, bmesh, mathutils
+import campath  # noqa: E402  (plain numpy: where people walk)
 
 V = mathutils.Vector
 
@@ -175,6 +176,7 @@ class Batch:
         self.coll = coll
         self.name = name
         self.bms = {}
+        self.skip = None               # (x, y, sx, sy) -> True: leave this box out (furniture where someone walks)
 
     def _bm(self, mat):
         if mat.name not in self.bms:
@@ -183,7 +185,7 @@ class Batch:
 
     def box(self, x, y, z, sx, sy, sz, mat, rz=0.0, bevel=0.03):
         """Box centred on (x, y), bottom at z."""
-        if sx <= 0 or sy <= 0 or sz <= 0:
+        if sx <= 0 or sy <= 0 or sz <= 0 or (self.skip and self.skip(x, y, sx, sy)):
             return
         bm = self._bm(mat)
         M = mathutils.Matrix.Translation((x, y, z + sz / 2)) @ mathutils.Matrix.Rotation(rz, 4, "Z") @ \
@@ -287,8 +289,9 @@ PAL = {
 
 # ================================================================= builder
 class TownBase:
-    def __init__(self, plan, coll, seed=7, cut=(), focus=None, radius=90.0, far=260.0, damage=None):
+    def __init__(self, plan, coll, seed=7, cut=(), focus=None, radius=90.0, far=260.0, damage=None, walked=None):
         self.plan = plan
+        self.walked = walked or set()  # campath.walked() cells: furniture there is left out
         self.damage = damage or {"day": 1, "breached": set(), "barricaded": set(), "blood": []}
         self.M = Mats()
         self.B = Batch(coll, "town")
@@ -781,13 +784,20 @@ class TownBase:
         self.B.box(x + w / 2, y + h / 2, 0.0, w, h, 0.06, mat, bevel=0)
 
     def furnish(self, room, kind, rot):
+        self.B.skip = (lambda x, y, sx, sy: campath.blocked(self.walked, x, y, sx, sy)) if self.walked else None
+        try:
+            self._furnish(room, kind, rot)
+        finally:
+            self.B.skip = None
+
+    def _furnish(self, room, kind, rot):
         if kind == "unit":                                    # a flat: living room in one half, bedroom in the other
             a, b = dict(room), dict(room)
             k, n = ("x", "w") if room["w"] >= room["h"] else ("y", "h")
             a[n] = b[n] = room[n] / 2
             b[k] = room[k] + room[n] / 2
-            self.furnish(a, "living", rot)
-            self.furnish(b, "bedroom", rot)
+            self._furnish(a, "living", rot)
+            self._furnish(b, "bedroom", rot)
             return
         kind = {"motelroom": "bedroom", "bunks": "ward"}.get(kind, kind)
         B, R, m = self.B, self.R, self.m
@@ -845,11 +855,18 @@ class TownBase:
         elif kind in ("shopfloor", "storeroom"):
             shelf = m("#d9d4c9", rough=0.6)
             for k, yy in enumerate([y + 1.2 + i * 2.0 for i in range(int((h - 1.6) / 2.0) + 1)]):
-                B.box(cx, yy, 0.06, w - 2.5, 0.7, 1.55, shelf)
                 nx = int((w - 2.6) / 0.42)
-                for i in range(nx):
-                    for lvl in (0.35, 0.85, 1.35):
-                        B.box(x + 1.3 + i * 0.42, yy, lvl, 0.3, 0.55, R.uniform(0.15, 0.3), m(R.choice(PAL["cloth"] + ["#e8e1cf", "#c94f3d"]), rough=0.6), bevel=0.005)
+                for i in range(0, nx, 3):                                         # in 3-item bays: a gap where someone walks
+                    n3 = min(3, nx - i)
+                    bx = x + 1.3 + (i + (n3 - 1) / 2) * 0.42
+                    gone = B.skip and B.skip(bx, yy, n3 * 0.42, 0.7)              # the bay's goods go with it
+                    B.box(bx, yy, 0.06, n3 * 0.42, 0.7, 1.55, shelf)
+                    for j in range(i, i + n3):
+                        for lvl in (0.35, 0.85, 1.35):
+                            hh = R.uniform(0.15, 0.3)                             # drawn either way: same goods in every shot
+                            mat = m(R.choice(PAL["cloth"] + ["#e8e1cf", "#c94f3d"]), rough=0.6)
+                            if not gone:
+                                B.box(x + 1.3 + j * 0.42, yy, lvl, 0.3, 0.55, hh, mat, bevel=0.005)
             B.box(x + 1.2, y + 0.9, 0.06, 1.8, 0.7, 1.0, m("#7a5a3a", "planks"))     # counter
             B.box(x + 1.2, y + 0.9, 1.06, 0.4, 0.35, 0.25, m("#222222"))
         elif kind == "dining":

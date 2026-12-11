@@ -97,7 +97,9 @@ if os.path.exists(ev_path):
 damage["sim_cars"] = "v_sub" in win.files
 for i in np.flatnonzero(st[0] == 3):                 # every body on the ground leaves a pool
     damage["blood"].append((float(xy[0, i, 0]), float(xy[0, i, 1])))
-town = assets.Town(plan, coll, seed=plan["seed"], cut=a.cut, focus=tuple(a.center), radius=radius, far=radius * 3, damage=damage)
+walked = campath.walked(xy, act != SLEEP, a.center, radius)              # no shelf or sofa where anyone walks
+town = assets.Town(plan, coll, seed=plan["seed"], cut=a.cut, focus=tuple(a.center), radius=radius, far=radius * 3, damage=damage,
+                   walked=walked)
 town_objs = town.build()
 beds = np.array(getattr(town, "beds", []), np.float32).reshape(-1, 3)     # (x, y, top) of every bed in the shot
 M = town.M
